@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { query } from '../db/connection.js';
 import { fetchTutors } from '../services/notionService.js';
 import { fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime } from '../services/cacheService.js';
-import { aggregateSatisfactionByTutorMonth } from '../services/tutorSatisfactionService.js';
+import { aggregateSatisfactionByTutorMonth, getJstDateParts } from '../services/tutorSatisfactionService.js';
+import { getHistoricalTutorDenominators } from '../services/tutorSatisfactionHistoryService.js';
 import {
   aggregateMinutesQualityEvaluations,
   isVerifiedMinutesQualityEvaluation,
@@ -546,6 +547,26 @@ app.get('/satisfaction/all', async (c) => {
       success: false,
       error: 'Tutor operation failed'
     }, 500);
+  }
+});
+
+app.get('/satisfaction/denominators/:year/:month', async (c) => {
+  const yearParam = c.req.param('year');
+  const monthParam = c.req.param('month');
+  const year = Number(yearParam);
+  const month = Number(monthParam);
+  const today = getJstDateParts();
+  if (!/^\d{4}$/.test(yearParam) || year < 1 || !/^\d{1,2}$/.test(monthParam) ||
+      month < 1 || month > 12 || year * 12 + month >= today.year * 12 + today.month) {
+    return c.json({ success: false, error: 'Invalid past year/month' }, 400);
+  }
+
+  try {
+    const data = await getHistoricalTutorDenominators(year, month);
+    return c.json({ success: true, data });
+  } catch {
+    console.error('[Tutors] Historical satisfaction denominators unavailable');
+    return c.json({ success: false, error: 'Tutor operation failed' }, 500);
   }
 });
 

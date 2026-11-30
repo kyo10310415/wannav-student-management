@@ -10,6 +10,7 @@ async function fixture(overrides = {}) {
   const logs = [], queries = [], googleCalls = [];
   const deps = { Hono, query: async (...args) => { queries.push(args); return { rows: [] }; }, fetchTutors: async () => [],
     fetchTutorsFromCache: async () => [], fetchSatisfactionFromCache: async () => [], getCacheSyncTime: async () => ({ lastSync: marker }),
+    getJstDateParts: () => ({ year: 2026, month: 10 }),
     aggregateSatisfactionByTutorMonth: rows => ({ fixture: rows.length }), aggregateMinutesQualityEvaluations: () => ({}),
     isVerifiedMinutesQualityEvaluation: () => true, normalizeMinutesQualityEvaluation: value => value,
     exportTutorQualitySnapshot: async () => ({ count: 1 }), weeklyTutorSnapshot: async () => ({ count: 1 }),
@@ -24,7 +25,7 @@ async function fixture(overrides = {}) {
   const key = 'tutorPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   try {
-    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateSatisfactionByTutorMonth, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, process, console } = deps;\n`;
+    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateSatisfactionByTutorMonth, getJstDateParts, getHistoricalTutorDenominators, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, process, console } = deps;\n`;
     const app = (await import(`data:text/javascript;base64,${Buffer.from(prefix + source).toString('base64')}`)).default;
     return { app, logs, queries, googleCalls };
   } finally { delete globalThis[key]; }
@@ -186,4 +187,24 @@ test('out-of-range monthly dates retain pre-query failure after removing date lo
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { success: false, error: 'Tutor operation failed' });
   assert.equal(f.queries.length, 0); safe(f);
+});
+
+test('historical denominators validate past JST months and return safe errors', async () => {
+  const requested = [];
+  const data = { source: 'weekly', byTutor: { Tutor: { lesson: 0, overall: 4 } } };
+  const f = await fixture({ getHistoricalTutorDenominators: async (year, month) => {
+    requested.push([year, month]);
+    if (month === 8) throw rawError();
+    return data;
+  } });
+  const path = '/satisfaction/denominators';
+  for (const invalid of ['2026/10', '2027/1', '2026/13', '2026/9foo', '0000/9']) {
+    assert.equal((await f.app.request(path + '/' + invalid)).status, 400);
+  }
+  assert.deepEqual(await (await f.app.request(path + '/2026/09')).json(), { success: true, data });
+  const failed = await f.app.request(path + '/2026/8');
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), { success: false, error: 'Tutor operation failed' });
+  assert.deepEqual(requested, [[2026, 9], [2026, 8]]);
+  safe(f);
 });
