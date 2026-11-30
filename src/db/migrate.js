@@ -1,4 +1,5 @@
 import { getPool } from './connection.js';
+import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from './tutor-monthly-snapshot-schema.js';
 
 const migrations = [
   {
@@ -1820,6 +1821,12 @@ const migrations = [
       student_id TEXT NOT NULL,lesson_date DATE NOT NULL,status TEXT NOT NULL,source_hash TEXT,
       next_check_at TIMESTAMPTZ,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(student_id,lesson_date));`,
     down: `DROP TABLE IF EXISTS auto_lesson_report_checks; DROP TABLE IF EXISTS auto_lesson_report_state;`
+  },
+  {
+    version: 63,
+    name: 'tutor_monthly_snapshots',
+    up: TUTOR_MONTHLY_SNAPSHOT_SCHEMA,
+    down: 'DROP TABLE IF EXISTS tutor_monthly_snapshots;'
   }
 ];
 

@@ -8,7 +8,7 @@ const extract=name=>{const start=source.indexOf('function '+name+'(');assert.ok(
 const team='Synthetic" <b data-synthetic="team">fixture</b>';
 function fixture(){
  const renders=[],root={contains:node=>node.root===root};
- const c={sessionToken:'synthetic',currentUser:{role:'crew'},currentPage:'tutors',selectedTeam:team,tutors:[{status:'アクティブ',job_type:'Tutor',team},{status:'アクティブ',job_type:'tutor',team},{status:'アクティブ',job_type:'Tutor',team:null},{status:'退職',job_type:'Tutor',team:'Excluded former'},{status:'アクティブ',job_type:'Staff',team:'Excluded staff'}],escapeHtml:value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),document:{getElementById:()=>root,addEventListener(){}},renderTutorsPage:()=>renders.push(c.selectedTeam)};
+ const c={sessionToken:'synthetic',currentUser:{role:'crew'},currentPage:'tutors',selectedTeam:team,selectedTutorYear:2026,selectedTutorMonth:10,satisfactionLessonCompletionByMonth:{},tutors:[{status:'アクティブ',job_type:'Tutor',team},{status:'アクティブ',job_type:'tutor',team},{status:'アクティブ',job_type:'Tutor',team:null},{status:'退職',job_type:'Tutor',team:'Excluded former'},{status:'アクティブ',job_type:'Staff',team:'Excluded staff'}],escapeHtml:value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),document:{getElementById:()=>root,addEventListener(){}},renderTutorsPage:()=>renders.push(c.selectedTeam)};
  vm.createContext(c);for(const name of ['studentDisplayText','studentDisplayAttribute','renderTeamFilterOptions','handleTeamFilterChange'])vm.runInContext(extract(name),c);vm.runInContext(events,c);
  return{c,renders,root};
 }

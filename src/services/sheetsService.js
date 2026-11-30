@@ -288,7 +288,7 @@ const WANAMI_CACHE_DURATION = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
  * @param {number} month - Month to filter (optional, defaults to current month)
  * @returns {Object} - Map of student_id to count
  */
-export async function fetchAllWanamiUsageCounts(year = null, month = null) {
+export async function fetchAllWanamiUsageCounts(year = null, month = null, { fresh = false, throwOnError = false } = {}) {
   try {
     const now = new Date();
     
@@ -297,7 +297,7 @@ export async function fetchAllWanamiUsageCounts(year = null, month = null) {
     month = month || now.getMonth() + 1;
     
     // Check cache validity (24 hours)
-    if (wanamiCache && wanamiCacheTimestamp) {
+    if (!fresh && wanamiCache && wanamiCacheTimestamp) {
       const cacheAge = now.getTime() - wanamiCacheTimestamp;
       if (cacheAge < WANAMI_CACHE_DURATION) {
         console.log(`[Wanami Cache] Using cached data (age: ${Math.round(cacheAge / 1000 / 60)} minutes)`);
@@ -355,6 +355,7 @@ export async function fetchAllWanamiUsageCounts(year = null, month = null) {
     return monthlyData[`${year}-${month}`] || {};
   } catch (error) {
     console.error('[Sheets] fetchAllWanamiUsageCounts failed');
+    if (throwOnError) throw new Error('Wanami count unavailable');
     return {};
   }
 }

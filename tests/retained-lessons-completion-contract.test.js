@@ -16,6 +16,7 @@ async function fixture({ fallback = false, databaseFails = false } = {}) {
       if (sql.includes('FROM lessons')) return { rows: scheduled };
       if (sql.includes('FROM lesson_reports')) {
         if (databaseFails) throw Error('SYNTHETIC_PRIVATE');
+        if (sql.includes('SELECT DISTINCT')) return { rows: [{ student_id: 'SYN-DONE' }, { student_id: 'SYN-NO-RESERVATION' }] };
         return { rows: [
           { ...scheduled[0], lesson_result: '生徒様都合でリスケ' },
           { ...scheduled[2], lesson_result: '実施済み' }
@@ -49,4 +50,15 @@ test('DB failure keeps the documented Sheets fallback instead of inventing cance
   const f = await fixture({ databaseFails: true }); const result = await f.module.getCompletedStudentIdsForMonth('2026-10');
   assert.deepEqual(result.completedStudentIds, ['SYN-CANCEL']);
   assert.equal(result.checkedLessonCount, 3);
+});
+
+
+test('Tutor monthly completion includes completed reports without bookings and deduplicates the two sources', async () => {
+  const f = await fixture();
+  const result = await f.module.getCompletedStudentIdsForMonth('2026-10', { includeUnscheduledReports: true });
+  assert.deepEqual(result.completedStudentIds, ['SYN-DONE', 'SYN-NO-RESERVATION']);
+  assert.ok(!result.scheduledStudentIds.includes('SYN-NO-RESERVATION'));
+  const reports = f.calls.find(call => call.sql.includes('SELECT DISTINCT student_id FROM lesson_reports'));
+  assert.match(reports.sql, /lesson_result = '実施済み'/);
+  assert.deepEqual(reports.params, ['2026-10-01', '2026-11-01']);
 });

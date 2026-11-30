@@ -25,7 +25,7 @@ async function fixture(overrides = {}) {
   const key = 'tutorPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   try {
-    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateSatisfactionByTutorMonth, getJstDateParts, getHistoricalTutorDenominators, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, process, console } = deps;\n`;
+    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateSatisfactionByTutorMonth, getJstDateParts, getHistoricalTutorDenominators, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, getTutorMonthlyActivity, process, console } = deps;\n`;
     const app = (await import(`data:text/javascript;base64,${Buffer.from(prefix + source).toString('base64')}`)).default;
     return { app, logs, queries, googleCalls };
   } finally { delete globalThis[key]; }
@@ -34,7 +34,7 @@ const json = (body, method = 'POST', headers = {}) => ({ method, headers: { 'Con
 const safe = f => assert.equal(f.logs.join('\n').includes(marker), false);
 
 test('database and job route errors return fixed responses without upstream content', async () => {
-  const f = await fixture({ query: async () => { throw rawError(); }, weeklyTutorSnapshot: async () => { throw rawError(); } });
+  const f = await fixture({ query: async () => { throw rawError(); }, weeklyTutorSnapshot: async () => { throw rawError(); }, getTutorMonthlyActivity: async () => { throw rawError(); } });
   for (const [path, options] of [['/'], ['/' + marker], ['/' + marker + '/capacity', json({ student_capacity: 4 }, 'PUT')],
     ['/' + marker + '/section', json({ responsible_section: 'A' }, 'PUT')], ['/quality/monthly/' + marker + '/2026/10'],
     ['/monthly-stats/2026/10'], ['/weekly-snapshot/latest'], ['/weekly-snapshot/trigger', json({})]]) {

@@ -600,12 +600,31 @@ async function loadSatisfactionData() {
   }
 }
 
-function getTutorSatisfactionData(tutor) {
+function getTutorSatisfactionData(tutor, includeHistory = true) {
   if (!tutor) return {};
-  return {
+  const data = {
     ...(satisfactionData[tutor.tutor_name] || {}),
     ...(satisfactionData[tutor.employee_id] || {})
   };
+  if (!includeHistory) return data;
+
+  for (const [month, entry] of Object.entries(satisfactionLessonCompletionByMonth)) {
+    const history = entry.history;
+    if (history?.source === 'closed-month') {
+      data[month] = Object.hasOwn(history.byTutor, tutor.employee_id)
+        ? { ...data[month], ...history.byTutor[tutor.employee_id] }
+        : undefined;
+      continue;
+    }
+    if (history?.archivedByName && Object.hasOwn(history.archivedByName, tutor.tutor_name)) {
+      const { satisfactionValue, ...metrics } = history.archivedByName[tutor.tutor_name];
+      data[month] = {
+        ...data[month], ...metrics,
+        average: satisfactionValue === undefined ? data[month]?.average : satisfactionValue / 10
+      };
+    }
+  }
+  return data;
 }
 
 function getJstDateParts(date = new Date()) {
@@ -661,6 +680,9 @@ function isPastTutorMonth(year, month) {
 
 function getHistoricalSatisfactionDenominator(tutor, year, month, metric) {
   const history = satisfactionLessonCompletionByMonth[`${year}/${month}`]?.history;
+  if (history?.source === 'closed-month') {
+    return Object.hasOwn(history.byTutor, tutor.employee_id) ? history.byTutor[tutor.employee_id][metric] : null;
+  }
   if (history && Object.hasOwn(history.byTutor, tutor.notion_name)) {
     return history.byTutor[tutor.notion_name][metric];
   }
@@ -679,7 +701,7 @@ const satisfactionCompletionReadStates = new Map();
 let satisfactionCompletionCacheOwner = null;
 async function loadSatisfactionLessonCompletion(year, month, force = false) {
   const root = document.getElementById('content');
-  if (!root || !sessionToken || !['admin', 'leader', 'crew'].includes(currentUser?.role) || !isLessonCompletionFilterActive(year, month)) return null;
+  if (!root || !sessionToken || !['admin', 'leader', 'crew'].includes(currentUser?.role)) return null;
   const token = sessionToken, id = currentUser.id, role = currentUser.role, page = currentPage;
   const selectedYear = selectedTutorYear, selectedMonth = selectedTutorMonth;
   if (!satisfactionCompletionCacheOwner || satisfactionCompletionCacheOwner.token !== token ||
@@ -687,6 +709,7 @@ async function loadSatisfactionLessonCompletion(year, month, force = false) {
     satisfactionLessonCompletionByMonth = {};
     satisfactionCompletionCacheOwner = { token, id, role };
   }
+  if (!isLessonCompletionFilterActive(year, month)) return null;
   const owner = satisfactionCompletionCacheOwner, key = `${year}/${month}`;
   const past = isPastTutorMonth(year, month);
   const cached = satisfactionLessonCompletionByMonth[key];
@@ -3315,9 +3338,11 @@ function renderTutorsPage() {
   const past = isPastTutorMonth(selectedTutorYear, selectedTutorMonth);
   const monthData = satisfactionLessonCompletionByMonth[`${selectedTutorYear}/${selectedTutorMonth}`];
   const historyLabel = {
+    'closed-month': '月末に確定した統計を表示',
     'month-end': '過去月の対象生徒数は月末の記録を使用',
-    weekly: '月末の記録がないため、保存済みの週次記録を使用'
-  }[monthData?.history?.source] ?? (monthData?.historyError
+    weekly: '月末の記録がないため、保存済みの週次記録を使用',
+    sheet: '保存済みの月次シートと週次記録を表示'
+  }[monthData?.history?.archivedByName ? 'sheet' : monthData?.history?.source] ?? (monthData?.historyError
     ? '対象生徒数の過去の記録を取得できませんでした'
     : '対象生徒数の過去の記録がありません');
   
@@ -3372,6 +3397,7 @@ function renderTutorsPage() {
           <i class="fas fa-paper-plane mr-2"></i>日次統計レポート送信
         </button>
         
+        ${monthData?.history?.roster ? '' : `
         <!-- 前週スナップショット基準日表示 -->
         <div class="flex items-center gap-2 ml-2">
           <span class="text-xs text-gray-500 bg-gray-100 px-3 py-1.5 rounded-lg">
@@ -3391,6 +3417,7 @@ function renderTutorsPage() {
           </button>
         </div>
         
+        `}
         <!-- Team Filter -->
         <div class="flex items-center gap-2">
           <label class="text-sm font-medium text-gray-700">チーム絞り込み:</label>
@@ -3410,7 +3437,7 @@ function renderTutorsPage() {
       <h2 class="text-xl font-bold text-gray-800 mb-4">
         <i class="fas fa-chart-bar mr-2"></i>
         統計情報 <span class="text-sm text-blue-600">(${selectedTutorYear}年${selectedTutorMonth}月)</span>
-        ${selectedTeam !== 'all' ? `<span class="text-sm text-blue-600">(${selectedTeam}チーム)</span>` : '<span class="text-sm text-gray-500">(全体)</span>'}
+        ${selectedTeam !== 'all' ? `<span class="text-sm text-blue-600">(${studentDisplayText(selectedTeam)}チーム)</span>` : '<span class="text-sm text-gray-500">(全体)</span>'}
       </h2>
       ${renderTutorStatistics()}
     </div>
@@ -3419,7 +3446,7 @@ function renderTutorsPage() {
     <div class="bg-white rounded-lg shadow-md p-6">
       <h2 class="text-xl font-bold text-gray-800 mb-4">
         <i class="fas fa-chalkboard-teacher mr-2"></i>
-        Tutor一覧 <span class="text-sm text-gray-500">(アクティブ・Tutor職種のみ)</span>
+        Tutor一覧 <span class="text-sm text-gray-500">${monthData?.history?.roster ? '（月末時点）' : '（アクティブ・Tutor職種のみ）'}</span>
       </h2>
       <div class="overflow-x-auto">
         <table class="min-w-full divide-y divide-gray-200">
@@ -3429,7 +3456,7 @@ function renderTutorsPage() {
               <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Tutor名</th>
               <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">所属チーム</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">担当<br>セクション</th>
-              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">現在の<br>アクティブ生徒数</th>
+              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">${monthData?.history?.roster ? '月末の' : '現在の'}<br>アクティブ生徒数</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">生徒数<br>上限</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">残り受入<br>可能数</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">助っ人<br>依頼</th>
@@ -3447,7 +3474,7 @@ function renderTutorsPage() {
                 <div class="text-gray-400 font-normal normal-case text-xs">前週▲▼比較</div>
               </th>
               ${showOverallMetrics ? '<th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">全体<br>満足度スコア<div class="text-gray-400 font-normal normal-case text-xs">前週▲▼比較</div></th>' : ''}
-              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap" title="現在の担当生徒の累計">わなみさん</th>
+              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap" title="表示時点で担当している生徒の月間利用回数">わなみさん</th>
             </tr>
           </thead>
           <tbody class="bg-white divide-y divide-gray-200">
@@ -3574,8 +3601,8 @@ async function loadWanamiUsageDataForTutors() {
 
 // Render team filter options
 function renderTeamFilterOptions() {
-  // Get unique teams from active tutors
-  const activeTutors = tutors.filter(t => 
+  const key = `${selectedTutorYear}/${selectedTutorMonth}`;
+  const activeTutors = satisfactionLessonCompletionByMonth[key]?.history?.roster ?? tutors.filter(t =>
     t.status === 'アクティブ' && 
     t.job_type && 
     t.job_type.toLowerCase().includes('tutor')
@@ -3622,16 +3649,21 @@ function renderTutorStatistics() {
   );
   
   const selectedYearMonth = `${selectedTutorYear}/${selectedTutorMonth}`;
+  const archivedStatistics = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history?.statistics;
+  const savedOverall = archivedStatistics?.overall;
+  const sheetOverall = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history?.archivedByName?.['全体'];
   
   const formatStudentCount = count => count === null ? '—' : `${count}名`;
 
   // Get unique teams
-  const uniqueTeams = [...new Set(allActiveTutors.map(t => t.team || '未所属'))].sort();
+  const uniqueTeams = archivedStatistics
+    ? Object.keys(archivedStatistics.teams).sort()
+    : [...new Set(allActiveTutors.map(t => t.team || '未所属'))].sort();
   
   // 全体担当セクション別人数集計（Tutor数 + アクティブ生徒数）
-  const overallSectionCounts    = { Pro: 0, A: 0, B: 0, C: 0, unset: 0 };
-  const overallSectionStudents  = { Pro: 0, A: 0, B: 0, C: 0, unset: 0 };
-  allActiveTutors.forEach(t => {
+  const overallSectionCounts = savedOverall?.sectionCounts ?? { Pro: 0, A: 0, B: 0, C: 0, unset: 0 };
+  const overallSectionStudents = savedOverall?.sectionStudents ?? { Pro: 0, A: 0, B: 0, C: 0, unset: 0 };
+  if (!savedOverall) allActiveTutors.forEach(t => {
     const s = t.responsible_section;
     const key = (s === 'Pro' || s === 'A' || s === 'B' || s === 'C') ? s : 'unset';
     overallSectionCounts[key]++;
@@ -3652,19 +3684,18 @@ function renderTutorStatistics() {
   let overallAllValidCount = 0;
   let overallValidCount = 0;
 
-  allActiveTutors.forEach(tutor => {
+  if (!savedOverall) allActiveTutors.forEach(tutor => {
     // Skip きょうへい先生 from satisfaction statistics
     if (tutor.tutor_name === 'きょうへい先生') {
       return;
     }
     
-    const tutorSatisfactionData = getTutorSatisfactionData(tutor);
-    const currentMonthData = tutorSatisfactionData[selectedYearMonth];
+    const currentMonthData = getTutorSatisfactionData(tutor, false)[selectedYearMonth];
 
     const lessonStudentCountStats = getSatisfactionDenominator(tutor, selectedTutorYear, selectedTutorMonth);
     const allStudentCountStats = getOverallSatisfactionDenominator(tutor, selectedTutorYear, selectedTutorMonth);
 
-    if (currentMonthData && (lessonStudentCountStats > 0 || allStudentCountStats > 0)) {
+    if (currentMonthData?.average != null && (lessonStudentCountStats > 0 || allStudentCountStats > 0)) {
       const satisfactionValue = currentMonthData.average * 10;
       const satisfactionCount = currentMonthData.count;
 
@@ -3688,15 +3719,15 @@ function renderTutorStatistics() {
     }
   });
   
-  const overallAvgSatisfaction = overallValidCount > 0 ? (overallSatisfaction / overallValidCount).toFixed(2) : '-';
-  const overallLessonCollectionRate = overallLessonTotalStudents > 0
-    ? (overallLessonTotalAnswers / overallLessonTotalStudents * 100).toFixed(2) : '-';
-  const overallAllCollectionRate = overallAllTotalStudents > 0
-    ? (overallAllTotalAnswers / overallAllTotalStudents * 100).toFixed(2) : '-';
-  const overallLessonSatisfactionScore = overallLessonValidCount > 0
-    ? (overallLessonScoreSum / overallLessonValidCount).toFixed(2) : '-';
-  const overallAllSatisfactionScore = overallAllValidCount > 0
-    ? (overallAllScoreSum / overallAllValidCount).toFixed(2) : '-';
+  const overallAvgSatisfaction = savedOverall?.satisfaction ?? (overallValidCount > 0 ? (overallSatisfaction / overallValidCount).toFixed(2) : '-');
+  const overallLessonCollectionRate = savedOverall?.lessonCollectionRate ?? sheetOverall?.lessonCollectionRate?.toFixed(2) ?? (overallLessonTotalStudents > 0
+    ? (overallLessonTotalAnswers / overallLessonTotalStudents * 100).toFixed(2) : '-');
+  const overallAllCollectionRate = savedOverall?.allCollectionRate ?? (overallAllTotalStudents > 0
+    ? (overallAllTotalAnswers / overallAllTotalStudents * 100).toFixed(2) : '-');
+  const overallLessonSatisfactionScore = savedOverall?.lessonSatisfactionScore ?? sheetOverall?.lessonSatisfactionScore?.toFixed(2) ?? (overallLessonValidCount > 0
+    ? (overallLessonScoreSum / overallLessonValidCount).toFixed(2) : '-');
+  const overallAllSatisfactionScore = savedOverall?.allSatisfactionScore ?? (overallAllValidCount > 0
+    ? (overallAllScoreSum / overallAllValidCount).toFixed(2) : '-');
   
   // Color coding for overall
   const overallSatisfactionColor = overallAvgSatisfaction !== '-' && parseFloat(overallAvgSatisfaction) < 80 ? 'text-red-600' : 'text-purple-600';
@@ -3706,8 +3737,8 @@ function renderTutorStatistics() {
   const overallAllSatisfactionScoreColor = overallAllSatisfactionScore !== '-' && parseFloat(overallAllSatisfactionScore) < 60 ? 'text-red-600' : 'text-indigo-600';
   
   // Calculate team-specific statistics
-  const teamStats = {};
-  uniqueTeams.forEach(team => {
+  const teamStats = archivedStatistics?.teams ?? Object.create(null);
+  if (!archivedStatistics) uniqueTeams.forEach(team => {
     const teamTutors = allActiveTutors.filter(t => (t.team || '未所属') === team);
     // チーム別担当セクション人数集計（Tutor数 + アクティブ生徒数）
     const teamSectionCounts   = { Pro: 0, A: 0, B: 0, C: 0 };
@@ -3738,13 +3769,12 @@ function renderTutorStatistics() {
         return;
       }
       
-      const tutorSatisfactionData = getTutorSatisfactionData(tutor);
-      const currentMonthData = tutorSatisfactionData[selectedYearMonth];
+      const currentMonthData = getTutorSatisfactionData(tutor, false)[selectedYearMonth];
 
       const lessonStudentCountTeam = getSatisfactionDenominator(tutor, selectedTutorYear, selectedTutorMonth);
       const allStudentCountTeam = getOverallSatisfactionDenominator(tutor, selectedTutorYear, selectedTutorMonth);
       
-      if (currentMonthData && (lessonStudentCountTeam > 0 || allStudentCountTeam > 0)) {
+      if (currentMonthData?.average != null && (lessonStudentCountTeam > 0 || allStudentCountTeam > 0)) {
         const satisfactionValue = currentMonthData.average * 10;
         const satisfactionCount = currentMonthData.count;
         
@@ -3790,7 +3820,7 @@ function renderTutorStatistics() {
       <div class="grid grid-cols-2 md:grid-cols-3 ${showOverallMetrics ? 'xl:grid-cols-8' : 'xl:grid-cols-6'} gap-4">
         <div class="bg-blue-50 p-4 rounded-lg border-2 border-blue-200">
           <div class="text-sm text-gray-600 mb-1">アクティブTutor数</div>
-          <div class="text-3xl font-bold text-blue-600">${allActiveTutors.length}名</div>
+          <div class="text-3xl font-bold text-blue-600">${savedOverall?.tutorCount ?? allActiveTutors.length}名</div>
         </div>
         <div class="bg-orange-50 p-4 rounded-lg border-2 border-orange-200">
           <div class="text-sm text-gray-600 mb-1">担当セクション</div>
@@ -3858,7 +3888,7 @@ function renderTutorStatistics() {
               ${showOverallMetrics ? '<th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">全体回収率</th>' : ''}
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">レッスン満足度スコア平均</th>
               ${showOverallMetrics ? '<th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider">全体満足度スコア平均</th>' : ''}
-              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider" title="現在の担当生徒の累計">わなみさん合計</th>
+              <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider" title="表示時点で担当している生徒の月間利用回数">わなみさん合計</th>
             </tr>
           </thead>
           <tbody class="bg-white divide-y divide-gray-200">
@@ -3878,7 +3908,7 @@ function renderTutorStatistics() {
               
               return `
                 <tr class="hover:bg-gray-50">
-                  <td class="px-4 py-3 whitespace-nowrap text-sm font-semibold text-gray-900">${team}</td>
+                  <td class="px-4 py-3 whitespace-nowrap text-sm font-semibold text-gray-900">${escapeHtml(team)}</td>
                   <td class="px-4 py-3 whitespace-nowrap text-sm text-center text-blue-600 font-semibold">${stats.tutorCount}名</td>
                   <td class="px-4 py-3 text-sm text-center">
                     ${(stats.sectionCounts.Pro + stats.sectionCounts.A + stats.sectionCounts.B + stats.sectionCounts.C) === 0
@@ -3906,7 +3936,8 @@ function renderTutorStatistics() {
                   <td class="px-4 py-3 whitespace-nowrap text-sm text-center font-bold ${lessonSatisfactionScoreColor}">${stats.lessonSatisfactionScore}</td>
                   ${showOverallMetrics ? `<td class="px-4 py-3 whitespace-nowrap text-sm text-center font-bold ${allSatisfactionScoreColor}">${stats.allSatisfactionScore}</td>` : ''}
                   <td class="px-4 py-3 whitespace-nowrap text-sm text-center font-semibold text-blue-600">
-                    <span class="wanami-usage-team text-gray-400" data-team-name="${team}">...</span>
+                    ${savedOverall ? (stats.wanamiUsage == null ? '—' : `${stats.wanamiUsage}回`)
+                      : `<span class="wanami-usage-team text-gray-400" data-team-name="${studentDisplayAttribute(team)}">...</span>`}
                   </td>
                 </tr>
               `;
@@ -3921,8 +3952,12 @@ function renderTutorStatistics() {
 // Render tutor rows
 function renderTutorRows() {
   const showOverallMetrics = canViewOverallSatisfactionMetrics();
-  // Filter: Only show tutors with status='アクティブ' AND job_type contains 'Tutor'
-  let filteredTutors = tutors.filter(t => 
+  const selectedYearMonth = `${selectedTutorYear}/${selectedTutorMonth}`;
+  const history = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history;
+  const archivedRoster = history?.roster;
+  const monthActivity = history?.activity ?? tutorMonthlyStats;
+  // The saved roster also includes tutors who have since left or changed teams.
+  let filteredTutors = archivedRoster ?? tutors.filter(t =>
     t.status === 'アクティブ' && 
     t.job_type && 
     t.job_type.toLowerCase().includes('tutor')
@@ -3944,26 +3979,15 @@ function renderTutorRows() {
     `;
   }
 
-  // Get selected month in YYYY/M format
-  const selectedYearMonth = `${selectedTutorYear}/${selectedTutorMonth}`;
-
   return filteredTutors.map(tutor => {
-    const statusClass = tutor.status === 'アクティブ' ? 'text-green-600 font-semibold' : 'text-gray-600';
     
     // Calculate active student count for this tutor
     // IMPORTANT: Matching by tutor.notion_name (Notion名で照合)
     // homeroom_tutor field in students contains Notion名 (e.g., "Satomi", "Macky")
     // Count only students with status='アクティブ'
     // Exclude contract_plan: '永久会員' and '在籍プラン'
-    const activeStudentCount = students.filter(s => 
-      s.homeroom_tutor === tutor.notion_name &&
-      s.status === 'アクティブ' &&
-      s.contract_plan !== '永久会員' &&
-      s.contract_plan !== '在籍プラン'
-    ).length;
-    
-    // Student capacity (手入力、デフォルトは未設定)
-    const studentCapacity = tutor.student_capacity || '-';
+    const activeStudentCount = archivedRoster
+      ? history.byTutor[tutor.employee_id].overall : getSatisfactionActiveStudents(tutor).length;
     
     // Remaining capacity
     let remainingCapacity = '-';
@@ -3989,7 +4013,7 @@ function renderTutorRows() {
     const currentMonthData = tutorSatisfactionData[selectedYearMonth];
     
     // ── 前週スナップショット取得 ────────────────────────────────────
-    const prevSnap = tutorWeeklySnapshotData[tutor.notion_name] || null;
+    const prevSnap = archivedRoster ? null : tutorWeeklySnapshotData[tutor.notion_name] || null;
 
     // 表示月に対応する対象生徒数を回収率の分母にする。
     const lessonStudentCount = getSatisfactionDenominator(tutor, selectedTutorYear, selectedTutorMonth);
@@ -3999,7 +4023,7 @@ function renderTutorRows() {
     let satisfactionAverage = '-';
     let satisfactionValue = 0;
     let satisfactionColor = 'text-purple-600'; // デフォルト色
-    if (!isKyoheiSensei && currentMonthData) {
+    if (!isKyoheiSensei && currentMonthData?.average != null) {
       satisfactionValue = currentMonthData.average * 10; // 0-10 → 0-100
       satisfactionAverage = satisfactionValue.toFixed(2);
       // 80未満は赤文字
@@ -4013,7 +4037,13 @@ function renderTutorRows() {
     let collectionRate = '-';
     let collectionRateValue = 0;
     let collectionRateColor = 'text-green-600'; // デフォルト色
-    if (!isKyoheiSensei && lessonStudentCount > 0 && satisfactionCount > 0) {
+    if (!isKyoheiSensei && Object.hasOwn(currentMonthData ?? {}, 'lessonCollectionRate')) {
+      collectionRateValue = currentMonthData.lessonCollectionRate ?? 0;
+      if (currentMonthData.lessonCollectionRate !== null) {
+        collectionRate = `${collectionRateValue.toFixed(2)}%`;
+        if (collectionRateValue < 50) collectionRateColor = 'text-red-600';
+      }
+    } else if (!isKyoheiSensei && lessonStudentCount > 0 && satisfactionCount > 0) {
       collectionRateValue = (satisfactionCount / lessonStudentCount * 100);
       collectionRate = `${collectionRateValue.toFixed(2)}%`;
       // 50未満は赤文字
@@ -4030,7 +4060,13 @@ function renderTutorRows() {
     let satisfactionScore = '-';
     let satisfactionScoreValue = 0;
     let satisfactionScoreColor = 'text-indigo-600'; // デフォルト色
-    if (!isKyoheiSensei && satisfactionValue > 0 && collectionRateValue > 0) {
+    if (!isKyoheiSensei && Object.hasOwn(currentMonthData ?? {}, 'lessonSatisfactionScore')) {
+      if (currentMonthData.lessonSatisfactionScore !== null) {
+        satisfactionScoreValue = currentMonthData.lessonSatisfactionScore;
+        satisfactionScore = satisfactionScoreValue.toFixed(2);
+        if (satisfactionScoreValue < 60) satisfactionScoreColor = 'text-red-600';
+      }
+    } else if (!isKyoheiSensei && satisfactionValue > 0 && collectionRateValue > 0) {
       satisfactionScoreValue = satisfactionValue * collectionRateValue / 100;
       satisfactionScore = satisfactionScoreValue.toFixed(2); // 小数第2位まで
       // 60未満は赤文字
@@ -4042,22 +4078,27 @@ function renderTutorRows() {
     let overallCollectionRate = '-';
     let overallCollectionRateValue = 0;
     let overallCollectionRateColor = 'text-green-600';
-    if (!isKyoheiSensei && overallStudentCount > 0) {
-      overallCollectionRateValue = satisfactionCount / overallStudentCount * 100;
-      overallCollectionRate = `${overallCollectionRateValue.toFixed(2)}%`;
-      if (overallCollectionRateValue < 50) overallCollectionRateColor = 'text-red-600';
+    const storedAllRate = currentMonthData?.allCollectionRate;
+    const allRate = storedAllRate !== undefined ? storedAllRate
+      : overallStudentCount > 0 ? satisfactionCount / overallStudentCount * 100 : null;
+    if (!isKyoheiSensei && allRate !== null) {
+      overallCollectionRateValue = allRate;
+      overallCollectionRate = `${allRate.toFixed(2)}%`;
+      if (allRate < 50) overallCollectionRateColor = 'text-red-600';
     }
 
     let overallSatisfactionScore = '-';
     let overallSatisfactionScoreColor = 'text-indigo-600';
-    if (!isKyoheiSensei && satisfactionValue > 0 && overallCollectionRateValue > 0) {
-      const overallSatisfactionScoreValue = satisfactionValue * overallCollectionRateValue / 100;
+    const storedAllScore = currentMonthData?.allSatisfactionScore;
+    const overallSatisfactionScoreValue = storedAllScore !== undefined ? storedAllScore
+      : satisfactionValue > 0 && overallCollectionRateValue > 0 ? satisfactionValue * overallCollectionRateValue / 100 : null;
+    if (!isKyoheiSensei && overallSatisfactionScoreValue !== null) {
       overallSatisfactionScore = overallSatisfactionScoreValue.toFixed(2);
       if (overallSatisfactionScoreValue < 60) overallSatisfactionScoreColor = 'text-red-600';
     }
     
     // 満足度ボタン (表示月にデータがある場合のみ表示、きょうへい先生は非表示)
-    const satisfactionButton = (!isKyoheiSensei && currentMonthData) ? 
+    const satisfactionButton = (!isKyoheiSensei && currentMonthData?.average != null) ?
       `<button 
         data-tutor-read-action="satisfaction" data-tutor-id="${escapeHtml(tutor.employee_id).replace(/"/g, '&quot;')}"
         class="text-blue-600 hover:text-blue-800 ml-2"
@@ -4076,7 +4117,8 @@ function renderTutorRows() {
       `<button data-tutor="${erEscape(tutor.employee_id)}" data-er-read-action="open-tutor-analysis" class="ml-2 px-2 py-1 text-xs bg-orange-100 text-orange-700 rounded whitespace-nowrap">延長審査評価</button>` : '';
     
     // レッスン進捗ステータス
-    const progressStatus = getTutorLessonProgressStatus(tutor.notion_name);
+    const progressStatus = archivedRoster ? currentMonthData?.progress ?? { count: 0 }
+      : getTutorLessonProgressStatus(tutor.notion_name);
     const progressCircle = progressStatus.count > 0
       ? `<div 
           class="w-8 h-8 rounded-full ${progressStatus.color} mx-auto cursor-pointer"
@@ -4092,16 +4134,17 @@ function renderTutorRows() {
     };
     
     // Get monthly counts from tutorMonthlyStats (based on selected month)
-    const tutorIdStats = tutorMonthlyStats.byEmployeeId[tutor.employee_id] || {};
+    const tutorIdStats = monthActivity.byEmployeeId[tutor.employee_id] || {};
     const helperRequestCount = tutorIdStats.helperRequestCount || 0;
     const helperAcceptedCount = tutorIdStats.helperAcceptedCount || 0;
-    const rescheduleCount = tutorMonthlyStats.rescheduleByName[tutor.tutor_name] || 0;
+    const rescheduleCount = monthActivity.rescheduleByName[tutor.tutor_name] || 0;
     
     const requestColor = getCounterColor(helperRequestCount);
     const rescheduleColor = getCounterColor(rescheduleCount);
     
     // わなみさん使用回数（担当生徒の合計）
-    const wanamiUsage = `<span class="wanami-usage-tutor text-gray-400" data-tutor-notion-name="${studentDisplayAttribute(tutor.notion_name)}">...</span>`;
+    const savedWanami = currentMonthData?.wanamiUsage;
+    const wanamiUsage = archivedRoster ? (savedWanami == null ? '—' : `${savedWanami}回`) : `<span class="wanami-usage-tutor text-gray-400" data-tutor-notion-name="${studentDisplayAttribute(tutor.notion_name)}">...</span>`;
     
     // 前週との差分バッジ生成ヘルパー
     // delta: 数値差分, suffix: 単位文字列, higherIsBetter: true=増加が緑/減少が赤
@@ -4179,6 +4222,7 @@ function renderTutorRows() {
         <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600">${studentDisplayText(tutor.team || '-')}</td>
         <td class="px-4 py-3 whitespace-nowrap text-sm text-center">
           <select
+            ${archivedRoster ? 'disabled' : ''}
             data-tutor-setting="section" data-tutor-setting-id="${studentDisplayAttribute(tutor.employee_id)}"
             class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-purple-500"
           >
@@ -4192,7 +4236,8 @@ function renderTutorRows() {
         <td class="px-4 py-3 whitespace-nowrap text-sm text-center font-semibold text-blue-600">${activeStudentCount}名</td>
         <td class="px-4 py-3 whitespace-nowrap text-sm text-center">
           <input 
-            type="number" 
+            type="number"
+            ${archivedRoster ? 'disabled' : ''}
             value="${studentDisplayAttribute(tutor.student_capacity || '')}"
             placeholder="-"
             class="w-16 px-2 py-1 text-center border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -4597,6 +4642,9 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
     });
     
     // Sort months (oldest first)
+    for (const [month, entry] of Object.entries(satisfactionLessonCompletionByMonth)) {
+      if (entry.history?.source === 'closed-month' || entry.history?.archivedByName) allMonths.add(month);
+    }
     const sortedMonths = Array.from(allMonths).sort((a, b) => {
       const [yearA, monthA] = a.split('/').map(Number);
       const [yearB, monthB] = b.split('/').map(Number);
@@ -4642,6 +4690,15 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
     });
     
     
+    const activeTutorIds = new Set(activeTutors.map(tutor => tutor.employee_id));
+    for (const month of sortedMonths) {
+      for (const tutor of satisfactionLessonCompletionByMonth[month]?.history?.roster ?? []) {
+        if (tutor.tutor_name === 'きょうへい先生' || activeTutorIds.has(tutor.employee_id)) continue;
+        activeTutors.push(tutor);
+        activeTutorIds.add(tutor.employee_id);
+      }
+    }
+
     if (activeTutors.length === 0) {
       console.error('[Export] No active tutors found.');
       console.error('[Export] Possible solutions:');
@@ -4671,7 +4728,7 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
       const satisfactionRow = [tutorName, 'レッスン満足度'];
       sortedMonths.forEach(month => {
         const monthData = tutorSatisfactionData[month];
-        satisfactionRow.push(monthData ? (monthData.average * 10).toFixed(2) : '');
+        satisfactionRow.push(monthData?.average != null ? (monthData.average * 10).toFixed(2) : '');
       });
       rows.push(satisfactionRow);
       
@@ -4679,6 +4736,10 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
       const lessonCollectionRow = ['', 'レッスン回収率'];
       sortedMonths.forEach(month => {
         const monthData = tutorSatisfactionData[month];
+        if (Object.hasOwn(monthData ?? {}, 'lessonCollectionRate')) {
+          lessonCollectionRow.push(monthData.lessonCollectionRate?.toFixed(2) ?? '-');
+          return;
+        }
         if (monthData) {
           const [year, monthNumber] = month.split('/').map(Number);
           const denominator = getSatisfactionDenominator(tutor, year, monthNumber);
@@ -4696,6 +4757,10 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
       const allCollectionRow = ['', '全体回収率'];
       sortedMonths.forEach(month => {
         const monthData = tutorSatisfactionData[month];
+        if (Object.hasOwn(monthData ?? {}, 'allCollectionRate')) {
+          allCollectionRow.push(monthData.allCollectionRate?.toFixed(2) ?? '-');
+          return;
+        }
         if (monthData) {
           const [year, monthNumber] = month.split('/').map(Number);
           const denominator = getOverallSatisfactionDenominator(tutor, year, monthNumber);
@@ -4712,6 +4777,10 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
       const lessonScoreRow = ['', 'レッスン満足度スコア'];
       sortedMonths.forEach(month => {
         const monthData = tutorSatisfactionData[month];
+        if (Object.hasOwn(monthData ?? {}, 'lessonSatisfactionScore')) {
+          lessonScoreRow.push(monthData.lessonSatisfactionScore?.toFixed(2) ?? '-');
+          return;
+        }
         if (monthData) {
           const [year, monthNumber] = month.split('/').map(Number);
           const denominator = getSatisfactionDenominator(tutor, year, monthNumber);
@@ -4733,6 +4802,10 @@ async function exportTutorSatisfactionToSheet(button = globalThis.event?.target?
       const allScoreRow = ['', '全体満足度スコア'];
       sortedMonths.forEach(month => {
         const monthData = tutorSatisfactionData[month];
+        if (Object.hasOwn(monthData ?? {}, 'allSatisfactionScore')) {
+          allScoreRow.push(monthData.allSatisfactionScore?.toFixed(2) ?? '-');
+          return;
+        }
         if (monthData) {
           const [year, monthNumber] = month.split('/').map(Number);
           const denominator = getOverallSatisfactionDenominator(tutor, year, monthNumber);
@@ -4803,39 +4876,52 @@ async function showSatisfactionModal(tutorEmployeeId) {
   const year = selectedTutorYear, month = selectedTutorMonth, team = selectedTeam, cache = satisfactionData;
   let modal = document.getElementById('satisfactionModal');
   const showOverallMetrics = canViewOverallSatisfactionMetrics();
-  const tutor = tutors.find(t => t.employee_id === tutorEmployeeId);
+  const findTutor = () => {
+    const roster = satisfactionLessonCompletionByMonth[`${year}/${month}`]?.history?.roster ?? tutors;
+    return roster.find(t => t.employee_id === tutorEmployeeId);
+  };
+  const tutor = findTutor();
   if (!tutor) {
     alert('Tutor情報が見つかりません');
     return;
   }
   const tutorName = tutor.tutor_name;
   const tutorSatisfactionData = getTutorSatisfactionData(tutor);
-  const tutorId = tutor.employee_id, tutorNameSnapshot = tutor.tutor_name, dataSnapshot = JSON.stringify(tutorSatisfactionData);
+  const selectedYearMonth = `${year}/${month}`;
+  const archive = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history;
+  const usingSnapshot = archive?.source === 'closed-month';
+  const tutorId = tutor.employee_id, tutorNameSnapshot = tutor.tutor_name;
+  const dataSnapshot = usingSnapshot ? null : JSON.stringify(getTutorSatisfactionData(tutor, false));
   const current = () => generation === satisfactionModalReadGeneration && sessionToken === token && currentUser?.id === userId &&
     currentUser?.role === role && currentPage === 'tutors' && document.getElementById('content') === root &&
-    selectedTutorYear === year && selectedTutorMonth === month && selectedTeam === team && satisfactionData === cache &&
-    tutors.includes(tutor) && tutor.employee_id === tutorId && tutor.tutor_name === tutorNameSnapshot &&
-    JSON.stringify(getTutorSatisfactionData(tutor)) === dataSnapshot && document.getElementById('satisfactionModal') === modal;
-  // 表示中の選択月を使用（currentMonthではなくselectedTutorYear/Monthを参照）
-  const selectedYearMonth = `${selectedTutorYear}/${selectedTutorMonth}`;
-  const currentMonthData = tutorSatisfactionData[selectedYearMonth];
-  
-  if (!currentMonthData) {
+    selectedTutorYear === year && selectedTutorMonth === month && selectedTeam === team &&
+    findTutor() === tutor && tutor.employee_id === tutorId && tutor.tutor_name === tutorNameSnapshot &&
+    (usingSnapshot ? satisfactionLessonCompletionByMonth[selectedYearMonth]?.history === archive
+      : satisfactionData === cache && JSON.stringify(getTutorSatisfactionData(tutor, false)) === dataSnapshot) &&
+    document.getElementById('satisfactionModal') === modal;
+  let currentMonthData = tutorSatisfactionData[selectedYearMonth];
+
+  if (currentMonthData?.average == null) {
     alert('表示月の満足度データがありません');
     return;
   }
   
   // 詳細グラフの各月の集計対象数を取得する
-  const months = Object.keys(tutorSatisfactionData).sort((a, b) => {
+  const months = Object.keys(tutorSatisfactionData).filter(key => tutorSatisfactionData[key]?.average != null).sort((a, b) => {
     const [yearA, monthA] = a.split('/').map(Number);
     const [yearB, monthB] = b.split('/').map(Number);
     return yearA !== yearB ? yearA - yearB : monthA - monthB;
   });
-  await Promise.all(months.map(monthKey => {
-    const [year, month] = monthKey.split('/').map(Number);
-    return loadSatisfactionLessonCompletion(year, month);
-  }));
+  if (!Array.isArray(currentMonthData.chart)) {
+    await Promise.all(months.map(monthKey => {
+      const [year, month] = monthKey.split('/').map(Number);
+      return loadSatisfactionLessonCompletion(year, month);
+    }));
+  }
   if (!current()) return;
+  const updatedData = getTutorSatisfactionData(tutor);
+  currentMonthData = updatedData[selectedYearMonth];
+  if (currentMonthData?.average == null) return;
 
   const activeStudentCount = getOverallSatisfactionDenominator(tutor, year, month);
   const baseStudentCountModal = getSatisfactionDenominator(tutor, year, month);
@@ -4853,7 +4939,8 @@ async function showSatisfactionModal(tutorEmployeeId) {
   const responseDetails = currentMonthData.responses || currentMonthData.reasons || [];
   const reasonsHtml = responseDetails.map(response => {
     const studentId = normalizeSatisfactionStudentId(response.studentId);
-    const studentName = studentNameById.get(studentId) || response.studentName || studentId || '生徒情報なし';
+    const studentName = Array.isArray(currentMonthData.chart)
+      ? response.studentName : studentNameById.get(studentId) || response.studentName || studentId || '生徒情報なし';
     const answeredAt = response.timestamp
       ? new Date(response.timestamp).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })
       : '-';
@@ -4881,8 +4968,8 @@ async function showSatisfactionModal(tutorEmployeeId) {
   
   // Build historical chart data (all months with data)
   // 各月の集計対象数を使用する
-  const chartData = months.map(m => {
-    const data = tutorSatisfactionData[m];
+  const chartData = currentMonthData.chart ?? months.filter(m => updatedData[m]?.average != null).map(m => {
+    const data = updatedData[m];
     const [chartYear, chartMonth] = m.split('/').map(Number);
     // レッスン満足度: 平均 × 10 (0-10 → 0-100)
     const satisfactionValue = data.average * 10;
@@ -4891,11 +4978,14 @@ async function showSatisfactionModal(tutorEmployeeId) {
     const denomForChart = isSelectedMonth
       ? baseStudentCountModal
       : getSatisfactionDenominator(tutor, chartYear, chartMonth);
-    const collectionRate = collectionRateFor(data.count, denomForChart);
+    const collectionRate = Object.hasOwn(data, 'lessonCollectionRate')
+      ? data.lessonCollectionRate : collectionRateFor(data.count, denomForChart);
     const allDenomForChart = getOverallSatisfactionDenominator(tutor, chartYear, chartMonth);
-    const allCollectionRate = collectionRateFor(data.count, allDenomForChart);
+    const allCollectionRate = Object.hasOwn(data, 'allCollectionRate')
+      ? data.allCollectionRate : collectionRateFor(data.count, allDenomForChart);
     // 満足度スコア: レッスン満足度 × 回収率(数値) / 100
-    const satisfactionScore = collectionRate === null ? null : satisfactionValue * collectionRate / 100;
+    const satisfactionScore = Object.hasOwn(data, 'lessonSatisfactionScore') ? data.lessonSatisfactionScore
+      : collectionRate === null ? null : satisfactionValue * collectionRate / 100;
     
     return {
       month: m,
@@ -4905,7 +4995,8 @@ async function showSatisfactionModal(tutorEmployeeId) {
       collectionRate: collectionRate,
       satisfactionScore: satisfactionScore,
       allCollectionRate,
-      allSatisfactionScore: allCollectionRate === null ? null : satisfactionValue * allCollectionRate / 100
+      allSatisfactionScore: Object.hasOwn(data, 'allSatisfactionScore') ? data.allSatisfactionScore
+        : allCollectionRate === null ? null : satisfactionValue * allCollectionRate / 100
     };
   });
   
@@ -4916,11 +5007,15 @@ async function showSatisfactionModal(tutorEmployeeId) {
   const chartAllScores = chartData.map(d => d.allSatisfactionScore);
   
   // Calculate current month values (baseStudentCountModal を使用)
-  const currentSatisfactionValue = currentMonthData.average * 10; // 0-100スケール
-  const currentCollectionRate = collectionRateFor(currentMonthData.count, baseStudentCountModal);
-  const currentSatisfactionScore = currentCollectionRate === null ? null : currentSatisfactionValue * currentCollectionRate / 100;
-  const currentAllCollectionRate = collectionRateFor(currentMonthData.count, activeStudentCount);
-  const currentAllSatisfactionScore = currentAllCollectionRate === null ? null : currentSatisfactionValue * currentAllCollectionRate / 100;
+  const currentSatisfactionValue = currentMonthData.average * 10;
+  const summaryRate = (field, denominator) => denominator === 0 ? 0 : Object.hasOwn(currentMonthData, field)
+    ? currentMonthData[field] : collectionRateFor(currentMonthData.count, denominator);
+  const summaryScore = (field, rate) => rate === 0 ? 0 : Object.hasOwn(currentMonthData, field)
+    ? currentMonthData[field] : rate === null ? null : currentSatisfactionValue * rate / 100;
+  const currentCollectionRate = summaryRate('lessonCollectionRate', baseStudentCountModal);
+  const currentAllCollectionRate = summaryRate('allCollectionRate', activeStudentCount);
+  const currentSatisfactionScore = summaryScore('lessonSatisfactionScore', currentCollectionRate);
+  const currentAllSatisfactionScore = summaryScore('allSatisfactionScore', currentAllCollectionRate);
   
   // Color coding for modal summary
   const modalSatisfactionColor = currentSatisfactionValue < 80 ? 'text-red-600' : 'text-purple-600';
@@ -4957,7 +5052,7 @@ async function showSatisfactionModal(tutorEmployeeId) {
               </div>
               <div>
                 <div class="text-sm text-gray-600">回答数</div>
-                <div class="text-3xl font-bold text-blue-600">${currentMonthData.count}件</div>
+                <div class="text-3xl font-bold text-blue-600">${currentMonthData.count == null ? '—' : `${currentMonthData.count}件`}</div>
               </div>
               <div>
                 <div class="text-sm text-gray-600">レッスン回収率</div>
@@ -4996,7 +5091,7 @@ async function showSatisfactionModal(tutorEmployeeId) {
           
           <!-- Reasons list -->
           <div>
-            <h4 class="font-semibold text-gray-800 mb-3">表示月のフィードバック (${currentMonthData.count}件)</h4>
+            <h4 class="font-semibold text-gray-800 mb-3">表示月のフィードバック${currentMonthData.count == null ? '' : ` (${currentMonthData.count}件)`}</h4>
             <div class="max-h-96 overflow-y-auto">
               ${reasonsHtml}
             </div>

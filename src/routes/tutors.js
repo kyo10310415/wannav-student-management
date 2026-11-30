@@ -10,6 +10,7 @@ import {
   normalizeMinutesQualityEvaluation
 } from '../services/minutesQualityService.js';
 import { exportTutorQualitySnapshot } from '../services/tutorQualityExportService.js';
+import { getTutorMonthlyActivity } from '../services/tutorMonthlyActivityService.js';
 import { weeklyTutorSnapshot } from '../jobs/tutorWeeklySnapshot.js';
 
 const app = new Hono();
@@ -586,89 +587,8 @@ app.get('/monthly-stats/:year/:month', async (c) => {
       }, 400);
     }
     
-    // Calculate start and end dates for the month
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0, 23, 59, 59);
-    
-    console.log("[Tutors] Monthly statistics requested");
-    // Preserve the date validation previously performed while logging.
-    startDate.toISOString();
-    endDate.toISOString();
-    console.log("[Tutors] Monthly statistics dates prepared");
-    
-    // Get helper request counts (status='pending' or 'accepted' or 'completed')
-    // Group by requesting_tutor_id (the tutor who requested help)
-    const helperRequestResult = await query(`
-      SELECT 
-        requesting_tutor_id as tutor_id,
-        COUNT(*) as request_count
-      FROM helper_requests
-      WHERE created_at >= $1 AND created_at <= $2
-      GROUP BY requesting_tutor_id
-    `, [startDate, endDate]);
-    
-    // Get helper accepted counts
-    // Group by accepted_by_tutor_id (the tutor who accepted the request)
-    const helperAcceptedResult = await query(`
-      SELECT 
-        accepted_by_tutor_id as tutor_id,
-        COUNT(*) as accepted_count
-      FROM helper_requests
-      WHERE created_at >= $1 AND created_at <= $2
-        AND status IN ('accepted', 'completed')
-        AND accepted_by_tutor_id IS NOT NULL
-      GROUP BY accepted_by_tutor_id
-    `, [startDate, endDate]);
-    
-    // Get reschedule counts
-    // absence_requests テーブルの absence_type='reschedule' から集計
-    // year/month カラムで絞り込む（lessons テーブルには reschedule カラムが存在しない）
-    const rescheduleResult = await query(`
-      SELECT 
-        tutor_name,
-        COUNT(*) as reschedule_count
-      FROM absence_requests
-      WHERE year = $1 AND month = $2
-        AND absence_type = 'reschedule'
-      GROUP BY tutor_name
-    `, [year, month]);
-    
-    // Build result object: tutor_id (employee_id) -> counts
-    const result = {};
-    
-    // Add helper request counts
-    helperRequestResult.rows.forEach(row => {
-      if (!result[row.tutor_id]) {
-        result[row.tutor_id] = { helperRequestCount: 0, helperAcceptedCount: 0, rescheduleCount: 0 };
-      }
-      result[row.tutor_id].helperRequestCount = parseInt(row.request_count);
-    });
-    
-    // Add helper accepted counts
-    helperAcceptedResult.rows.forEach(row => {
-      if (!result[row.tutor_id]) {
-        result[row.tutor_id] = { helperRequestCount: 0, helperAcceptedCount: 0, rescheduleCount: 0 };
-      }
-      result[row.tutor_id].helperAcceptedCount = parseInt(row.accepted_count);
-    });
-    
-    // Add reschedule counts (by tutor_name, not email)
-    const rescheduleByName = {};
-    rescheduleResult.rows.forEach(row => {
-      rescheduleByName[row.tutor_name] = parseInt(row.reschedule_count);
-    });
-    
-    console.log("[Tutors] Helper requests loaded");
-    console.log("[Tutors] Helper acceptances loaded");
-    console.log("[Tutors] Reschedule statistics loaded");
-    
-    return c.json({
-      success: true,
-      data: {
-        byEmployeeId: result,
-        rescheduleByName
-      }
-    });
+    const data = await getTutorMonthlyActivity(year, month);
+    return c.json({ success: true, data });
   } catch (error) {
     console.error("Error fetching monthly tutor stats:");
     return c.json({

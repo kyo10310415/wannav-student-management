@@ -219,15 +219,15 @@ app.post('/batch', async (c) => {
 /**
  * GET /api/lesson-completion/completed-students
  * Return students with at least one completed lesson in the requested month.
- * Uses the same reservation-date + DB/spreadsheet fallback rules as the
- * reservation management page.
+ * Include completed reports whose reservation is missing, alongside the
+ * reservation management page's DB/spreadsheet fallback.
  * Query param: yearMonth (YYYY-MM)
  */
 app.get('/completed-students', async (c) => {
   try {
     const { yearMonth } = c.req.query();
     if (!validCompletionMonth(yearMonth)) return c.json({ success: false, error: 'yearMonth is required (format: YYYY-MM)' }, 400);
-    const data = await getCompletedStudentIdsForMonth(yearMonth);
+    const data = await getCompletedStudentIdsForMonth(yearMonth, { includeUnscheduledReports: true });
 
     return c.json({
       success: true,

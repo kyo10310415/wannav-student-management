@@ -31,6 +31,7 @@ async function fixture({ roster = [], weekly = [], completed = [], completionFai
         if (completionFails) throw new Error('synthetic private error');
         return { completedStudentIds: completed };
       },
+      getArchivedTutorMetrics: async () => ({}),
       isSatisfactionEligibleStudent,
       normalizeStudentId,
       console: { error: log => logs.push(log) }
@@ -62,6 +63,8 @@ test('month-end assignments and status feed historical totals after transfer and
   const app = {
     satisfactionLessonCompletionByMonth: { '2026/9': { history: result } },
     getJstDateParts: () => ({ year: 2026, month: 10, day: 10 }),
+    escapeHtml: String,
+    studentDisplayAttribute: String,
     selectedTutorYear: 2026,
     selectedTutorMonth: 9,
     canViewOverallSatisfactionMetrics: () => true,
