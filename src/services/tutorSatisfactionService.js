@@ -167,12 +167,15 @@ export function normalizeStudentId(studentId) {
     .toUpperCase();
 }
 
+export function isSatisfactionEligibleStudent(student) {
+  return student.status === 'アクティブ' &&
+    student.contract_plan !== '永久会員' &&
+    student.contract_plan !== '在籍プラン';
+}
+
 export function getActiveStudentsForTutor(students, tutor) {
   return (students || []).filter(student =>
-    student.homeroom_tutor === tutor.notion_name &&
-    student.status === 'アクティブ' &&
-    student.contract_plan !== '永久会員' &&
-    student.contract_plan !== '在籍プラン'
+    student.homeroom_tutor === tutor.notion_name && isSatisfactionEligibleStudent(student)
   );
 }
 

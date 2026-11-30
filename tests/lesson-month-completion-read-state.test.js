@@ -4,8 +4,8 @@ const extract=name=>{const a=source.indexOf(`function ${name}(`);assert.ok(a>=0,
 const defer=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return{promise,resolve,reject}};
 function fixture(){
  const calls=[],logs=[],renders=[],elements={content:{innerHTML:'old'},'current-month-display':{textContent:''}};
- const c={sessionToken:'fixture-token',currentUser:{id:1,role:'crew'},currentPage:'reservations',currentMonth:new Date(2026,9,1),lessonStats:{fixture:9},lessonDates:{fixture:[]},selectedTutorYear:2026,selectedTutorMonth:10,satisfactionLessonCompletionByMonth:{},isLessonCompletionFilterActive:()=>true,normalizeSatisfactionStudentId:id=>String(id).trim().toUpperCase(),document:{getElementById:id=>elements[id]},API_BASE:'',formatMonth:d=>`${d.getFullYear()}-${d.getMonth()+1}`,renderApp:()=>renders.push([c.lessonStats,c.lessonDates]),console:{error:m=>logs.push(m)},alert:m=>logs.push(m),axios:{get:(url,options)=>{const d=defer();calls.push({url,options,...d});return d.promise}}};
- vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const lessonMonthReadStates ='),source.indexOf('// Load lesson statistics.'))+'\nconst satisfactionCompletionReadStates=new Map();let satisfactionCompletionCacheOwner=null;\n'+['loadLessonStats','loadLessonDates','changeMonth','loadSatisfactionLessonCompletion'].map(extract).join('\n'),c);
+ const c={sessionToken:'fixture-token',currentUser:{id:1,role:'crew'},currentPage:'reservations',currentMonth:new Date(2026,9,1),lessonStats:{fixture:9},lessonDates:{fixture:[]},selectedTutorYear:2026,selectedTutorMonth:10,satisfactionLessonCompletionByMonth:{},getJstDateParts:()=>({year:2026,month:10}),isLessonCompletionFilterActive:()=>true,normalizeSatisfactionStudentId:id=>String(id).trim().toUpperCase(),document:{getElementById:id=>elements[id]},API_BASE:'',formatMonth:d=>`${d.getFullYear()}-${d.getMonth()+1}`,renderApp:()=>renders.push([c.lessonStats,c.lessonDates]),console:{error:m=>logs.push(m)},alert:m=>logs.push(m),axios:{get:(url,options)=>{const d=defer();calls.push({url,options,...d});return d.promise}}};
+ vm.createContext(c);vm.runInContext(source.slice(source.indexOf('const lessonMonthReadStates ='),source.indexOf('// Load lesson statistics.'))+'\nconst satisfactionCompletionReadStates=new Map();let satisfactionCompletionCacheOwner=null;\n'+['loadLessonStats','loadLessonDates','changeMonth','isPastTutorMonth','loadSatisfactionLessonCompletion'].map(extract).join('\n'),c);
  return{c,calls,logs,renders,elements};
 }
 const success=data=>({data:{success:true,data}}),stats=n=>success([{student_id:'fixture',lesson_count:String(n)}]),dates=day=>success([{student_id:'fixture',lesson_date:`2026-10-${day}T09:00:00.000Z`}]),completed=id=>success({completedStudentIds:[id],checkedLessonCount:1});
@@ -28,7 +28,24 @@ test('satisfaction same-key force reverse responses cannot overwrite or delete n
  for(const fail of [false,true]){const f=fixture(),p=f.c.loadSatisfactionLessonCompletion(2026,10,true),q=f.c.loadSatisfactionLessonCompletion(2026,10,true);f.calls[1].resolve(completed(' new '));await q;if(fail)f.calls[0].reject(Error('private synthetic'));else f.calls[0].resolve(completed('old'));await p;assert.deepEqual([...f.c.satisfactionLessonCompletionByMonth['2026/10'].completedStudentIds],['NEW']);assert.equal(f.logs.length,0);}
 });
 test('satisfaction preserves independent historical reads and cache reuse but reauth fetches afresh',async()=>{
- const f=fixture(),p=f.c.loadSatisfactionLessonCompletion(2026,9),q=f.c.loadSatisfactionLessonCompletion(2026,10);assert.equal(f.calls[0].options.params.yearMonth,'2026-09');f.calls[1].resolve(completed('oct'));f.calls[0].resolve(completed('sep'));await Promise.all([p,q]);assert.ok(f.c.satisfactionLessonCompletionByMonth['2026/9'].loaded);await f.c.loadSatisfactionLessonCompletion(2026,9);assert.equal(f.calls.length,2);f.c.sessionToken='new';const r=f.c.loadSatisfactionLessonCompletion(2026,9);assert.equal(f.calls.length,3);assert.equal(f.c.satisfactionLessonCompletionByMonth['2026/10'],undefined);f.calls[2].resolve(completed('reauth'));await r;assert.deepEqual([...f.c.satisfactionLessonCompletionByMonth['2026/9'].completedStudentIds],['REAUTH']);
+ const f=fixture(),p=f.c.loadSatisfactionLessonCompletion(2026,9),q=f.c.loadSatisfactionLessonCompletion(2026,10);
+ assert.equal(f.calls[0].url,'/api/tutors/satisfaction/denominators/2026/9');
+ assert.equal(f.calls[1].options.params.yearMonth,'2026-10');
+ const history={source:'month-end',lessonAvailable:true,byTutor:{A:{lesson:1,overall:2}}};
+ f.calls[1].resolve(completed('oct'));
+ f.calls[0].resolve(success(history));
+ await Promise.all([p,q]);
+ assert.equal(f.c.satisfactionLessonCompletionByMonth['2026/9'].history,history);
+ await f.c.loadSatisfactionLessonCompletion(2026,9);
+ assert.equal(f.calls.length,2);
+ f.c.sessionToken='new';
+ const r=f.c.loadSatisfactionLessonCompletion(2026,9);
+ assert.equal(f.calls.length,3);
+ assert.equal(f.c.satisfactionLessonCompletionByMonth['2026/10'],undefined);
+ const weekly={source:'weekly',byTutor:{A:{lesson:0,overall:1}}};
+ f.calls[2].resolve(success(weekly));
+ await r;
+ assert.equal(f.c.satisfactionLessonCompletionByMonth['2026/9'].history,weekly);
 });
 test('satisfaction stale response respects auth selected month page DOM and current failure remains retryable',async()=>{
  for(const change of [f=>f.c.sessionToken='new',f=>f.c.currentUser.id=2,f=>f.c.currentUser.role='admin',f=>f.c.currentPage='tutors',f=>f.elements.content={},f=>f.c.selectedTutorMonth=11,f=>f.c.selectedTutorYear=2027])for(const fail of [false,true]){const f=fixture(),p=f.c.loadSatisfactionLessonCompletion(2026,10,true);change(f);if(fail)f.calls[0].reject(Error('private synthetic'));else f.calls[0].resolve(completed('old'));await p;assert.equal(f.c.satisfactionLessonCompletionByMonth['2026/10'],undefined);assert.equal(f.logs.length,0);}
