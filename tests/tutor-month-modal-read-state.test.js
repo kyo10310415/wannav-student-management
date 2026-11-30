@@ -35,3 +35,27 @@ test('only latest modal opens and delayed chart never attaches after close or re
  const f=fixture(),p=f.c.showSatisfactionModal('fixture'),q=f.c.showSatisfactionModal('fixture');f.calls[2].resolve({});f.calls[3].resolve({});await q;f.calls[0].resolve({});f.calls[1].resolve({});await p;assert.equal(f.renders.length,1);f.c.closeSatisfactionModal();f.timers[0]();assert.equal(f.charts.length,0);
  const g=fixture(),r=g.c.showSatisfactionModal('fixture');g.calls[0].resolve({});g.calls[1].resolve({});await r;g.elements.satisfactionModal={};g.timers[0]();assert.equal(g.charts.length,0);
 });
+
+
+test('closed month modal keeps saved comments, names and chart through live survey changes', async () => {
+  const f = fixture();
+  const closedData = {
+    '2026/10': {
+      average: 9, count: 1, lessonCollectionRate: 90, lessonSatisfactionScore: 81,
+      responses: [{ studentId: 'S1', studentName: 'Saved name', score: 9, reason: 'Saved comment' }],
+      chart: [{ month: '2026/10', satisfactionValue: 90, count: 1, satisfactionScore: 81 }]
+    }
+  };
+  f.c.students = [{ student_id: 'S1', name: 'Live name' }];
+  f.data['2026/10'].responses = [{ studentId: 'S1', reason: 'Edited comment' }];
+  f.data['2026/11'] = { average: 1, count: 99 };
+  f.c.getTutorSatisfactionData = (tutor, includeHistory = true) => includeHistory ? closedData : f.data;
+
+  await f.c.showSatisfactionModal('fixture');
+  assert.equal(f.calls.length, 0);
+  assert.match(f.renders[0], /Saved name/);
+  assert.match(f.renders[0], /Saved comment/);
+  assert.doesNotMatch(f.renders[0], /Live name|Edited comment/);
+  f.timers[0]();
+  assert.deepEqual(Array.from(f.charts[0][1].data.labels), ['2026年10月']);
+});

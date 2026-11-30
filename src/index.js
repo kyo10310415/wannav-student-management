@@ -1,6 +1,7 @@
 import {installVnetTalents} from './integrations/vnetTalents.js';
 import 'dotenv/config';
 import { autoLessonReport } from './jobs/autoLessonReport.js';
+import { captureTutorMonthSnapshot } from './services/tutorMonthSnapshotService.js';
 import { snapshotMonthlyActionPoints } from './services/actionPointHistoryService.js';
 import { snapshotActionPointTutors } from './services/actionPointService.js';
 import { serve } from '@hono/node-server';
@@ -557,4 +558,10 @@ cron.schedule('59 23 * * *', async () => {
   catch { console.error('[Action Points] Monthly snapshot failed'); }
   try { await snapshotActionPointTutors(); }
   catch { console.error('[Action Points] Month-end tutor snapshot failed'); }
+}, { timezone: 'Asia/Tokyo' });
+
+// Capture the Tutor management figures in the final minute of each JST month.
+cron.schedule('0,20,40 59 23 28-31 * *', async () => {
+  try { await captureTutorMonthSnapshot(); }
+  catch { console.error('[Tutor Monthly Snapshot] Month-end statistics save failed'); }
 }, { timezone: 'Asia/Tokyo' });

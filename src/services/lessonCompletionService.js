@@ -150,7 +150,7 @@ export async function resolveLessonCompletionItems(items) {
   });
 }
 
-export async function getCompletedStudentIdsForMonth(yearMonth) {
+export async function getCompletedStudentIdsForMonth(yearMonth, { includeUnscheduledReports = false } = {}) {
   if (!/^\d{4}-\d{2}$/.test(yearMonth || '')) {
     throw new Error('yearMonth is required (format: YYYY-MM)');
   }
@@ -175,12 +175,17 @@ export async function getCompletedStudentIdsForMonth(yearMonth) {
     studentId: row.student_id,
     lessonDate: row.lesson_date
   }));
-  const results = await resolveLessonCompletionItems(items);
-  const completedStudentIds = [...new Set(
-    results
-      .filter(result => result.completed)
-      .map(result => normalizeStudentId(result.studentId))
-  )];
+  const [results, reports] = await Promise.all([
+    resolveLessonCompletionItems(items),
+    includeUnscheduledReports ? query(`
+      SELECT DISTINCT student_id FROM lesson_reports
+      WHERE lesson_date >= $1::date AND lesson_date < $2::date AND lesson_result = '実施済み'
+    `, [startDate, endDate]) : { rows: [] }
+  ]);
+  const completedStudentIds = [...new Set([
+    ...results.filter(result => result.completed).map(result => normalizeStudentId(result.studentId)),
+    ...reports.rows.map(row => normalizeStudentId(row.student_id)).filter(Boolean)
+  ])];
 
   return {
     yearMonth,

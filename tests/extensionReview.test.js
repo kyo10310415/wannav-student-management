@@ -1,3 +1,4 @@
+import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from '../src/db/tutor-monthly-snapshot-schema.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -328,8 +329,8 @@ test('migration runner applies only additional schema once and does not rewrite 
     if(sql.includes('INSERT INTO migration_history'))versions.add(params[0]);else executed.push(sql);
     return{rows:[]};
   }};
-  const context={getPool:()=>pool,console:{log(){},error(){}},process:{argv:[],exit(){}}};
-  const code=readFileSync(new URL('../src/db/migrate.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'').replaceAll('import.meta.url',"'not-executed'").replace('export { runMigrations };','globalThis.runMigrations = runMigrations;');
+  const context={TUTOR_MONTHLY_SNAPSHOT_SCHEMA,getPool:()=>pool,console:{log(){},error(){}},process:{argv:[],exit(){}}};
+  const code=readFileSync(new URL('../src/db/migrate.js',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'').replaceAll('import.meta.url',"'not-executed'").replace('export { runMigrations };','globalThis.runMigrations = runMigrations;');
   vm.runInNewContext(code,context);await context.runMigrations();await context.runMigrations();
   const additions=executed.filter(sql=>sql.includes('extension_review_settings'));
   assert.equal(additions.length,1);assert.ok(additions[0].includes('CREATE TABLE IF NOT EXISTS extension_reviews'));

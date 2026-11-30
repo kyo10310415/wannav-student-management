@@ -1,12 +1,17 @@
 import { query } from '../db/connection.js';
+import { getArchivedTutorMetrics } from './tutorArchivedSheetService.js';
 import { getCompletedStudentIdsForMonth } from './lessonCompletionService.js';
 import { isSatisfactionEligibleStudent, normalizeStudentId } from './tutorSatisfactionService.js';
 
 export async function getHistoricalTutorDenominators(year, month) {
   const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
-  const { rows: [schema] } = await query(
-    "SELECT to_regclass('public.action_point_monthly_snapshots') IS NOT NULL AS has_month_end"
-  );
+  const { rows: [schema] } = await query(`SELECT
+    to_regclass('public.action_point_monthly_snapshots') IS NOT NULL AS has_month_end,
+    to_regclass('public.tutor_monthly_snapshots') IS NOT NULL AS has_closed_month`);
+  if (schema.has_closed_month) {
+    const { rows: [closed] } = await query('SELECT payload FROM tutor_monthly_snapshots WHERE year_month = $1', [yearMonth]);
+    if (closed) return closed.payload;
+  }
   const students = schema.has_month_end
     ? (await query(`
       SELECT student_id, homeroom_tutor, status, contract_plan
@@ -27,7 +32,9 @@ export async function getHistoricalTutorDenominators(year, month) {
       WHERE year_month = $1
       ORDER BY tutor_notion_name, snapshot_date DESC
     `, [`${year}/${month}`]);
+    const archivedByName = await getArchivedTutorMetrics(year, month);
     return {
+      ...(Object.keys(archivedByName).length ? { archivedByName } : {}),
       source: rows.length ? 'weekly' : null,
       byTutor: Object.fromEntries(rows.map(row => [row.tutor_notion_name, {
         lesson: row.lesson_count,
