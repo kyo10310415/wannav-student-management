@@ -34,7 +34,7 @@ test('login clears selected Discord values and invalidates pending settings befo
   const loading=f.c.showEditDiscordModal(7);
   if(!pending)await loading;
   const modal=f.elements['edit-discord-modal'];
-  f.elements.app=f.root();f.elements['login-form']=f.root();f.c.handleLogin=()=>{};
+  f.elements.app=f.root();f.elements['login-form']=f.root();f.c.handleLogin=()=>{};f.c.destroyTutorNpsChart=()=>{};
   const start=appSource.indexOf('function showLoginPage() {'),end=appSource.indexOf('/**\n * Handle login',start);
   assert.ok(start>=0&&end>start);vm.runInContext(appSource.slice(start,end),f.c);
   f.c.sessionToken=null;f.c.currentUser=null;f.c.showLoginPage();
