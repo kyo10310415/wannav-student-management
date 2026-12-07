@@ -81,8 +81,11 @@ test('tutor, progress and satisfaction contracts retain column mappings and Goog
   assert.deepEqual(await f.api.fetchProgressFromCache(marker), { [marker]: marker });
   assert.deepEqual(await f.api.fetchSatisfactionFromCache(marker), [{ timestamp: marker, year_month: marker, student_name: marker,
     tutor_name: marker, satisfaction_score: marker, reason: marker, student_id: marker, empathy_score: marker, advice_score: marker,
-    clarity_score: marker, approachability_score: marker, tutor_employee_id: marker }]);
-  assert.deepEqual(f.calls.map(call => call.range), ['Tutorデータ!A2:I', 'レッスン進捗データ!A2:B', 'レッスン満足度データ!A2:L']); safe(f);
+    clarity_score: marker, approachability_score: marker, tutor_employee_id: marker, nps_score: null }]);
+  assert.deepEqual(f.calls.map(call => call.range), ['Tutorデータ!A2:I', 'レッスン進捗データ!A2:B', 'レッスン満足度データ!A2:M']); safe(f);
+  const withNps = await fixture({ rows: [[...row, 0]] });
+  assert.equal((await withNps.api.fetchSatisfactionFromCache(marker))[0].nps_score, 0);
+  safe(withNps);
 });
 
 test('survey count, current month and history preserve normalization, duplicate and month rules', async () => {

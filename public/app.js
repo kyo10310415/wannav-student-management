@@ -60,6 +60,7 @@ window.fetch = async (input, options = {}) => {
 let students = [];
 let tutors = [];
 let satisfactionData = {}; // tutor employee_id (legacy: tutor_name) -> monthly satisfaction data
+let npsByMonth = {}; // YYYY/M -> { score, count }
 let satisfactionDataCacheError = false; // Google API障害時にtrueになる
 let satisfactionLessonCompletionByMonth = {}; // YYYY/M -> 実施済み生徒ID、または過去月の集計人数
 let tutorMonthlyStats = { byEmployeeId: {}, rescheduleByName: {} }; // Monthly helper/reschedule counts
@@ -586,6 +587,7 @@ async function loadSatisfactionData() {
   try {
     const res = await axios.get(`${API_BASE}/api/tutors/satisfaction/all`);
     satisfactionData = res.data.data || {};
+    npsByMonth = res.data.nps_by_month || {};
     if (res.data.cache_error) {
       satisfactionDataCacheError = true;
       console.warn('⚠️ Satisfaction data: Google API unavailable — empty data returned');
@@ -596,6 +598,7 @@ async function loadSatisfactionData() {
   } catch (error) {
     console.error('Error loading satisfaction data:', error);
     satisfactionData = {};
+    npsByMonth = {};
     satisfactionDataCacheError = false;
   }
 }
@@ -3650,6 +3653,7 @@ function renderTutorStatistics() {
   
   const selectedYearMonth = `${selectedTutorYear}/${selectedTutorMonth}`;
   const archivedStatistics = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history?.statistics;
+  const overallNps = npsByMonth[selectedYearMonth];
   const savedOverall = archivedStatistics?.overall;
   const sheetOverall = satisfactionLessonCompletionByMonth[selectedYearMonth]?.history?.archivedByName?.['全体'];
   
@@ -3849,6 +3853,11 @@ function renderTutorStatistics() {
         <div class="bg-purple-50 p-4 rounded-lg border-2 border-purple-200">
           <div class="text-sm text-gray-600 mb-1">満足度平均</div>
           <div class="text-3xl font-bold ${overallSatisfactionColor}">${overallAvgSatisfaction}</div>
+        </div>
+        <div class="bg-teal-50 p-4 rounded-lg border-2 border-teal-200">
+          <div class="text-sm text-gray-600 mb-1">WannaV推奨度（NPS）</div>
+          <div class="text-3xl font-bold text-teal-700">${overallNps?.score.toFixed(1) ?? '—'}</div>
+          <div class="text-xs text-gray-500 mt-1">${overallNps ? `有効回答 ${overallNps.count}件` : '有効回答なし'}</div>
         </div>
         <div class="bg-green-50 p-4 rounded-lg border-2 border-green-200">
           <div class="text-sm text-gray-600 mb-1">レッスン回収率</div>

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { inspect } from 'node:util';
 import { Hono } from 'hono';
+import { aggregateNpsByMonth } from '../src/services/tutorSatisfactionService.js';
 const marker = 'SYNTHETIC_TUTOR_PRIVATE';
 const rawError = () => Object.assign(new Error(marker), { code: marker, config: { url: marker, credentials: marker }, detail: marker });
 let sequence = 0;
@@ -11,7 +12,7 @@ async function fixture(overrides = {}) {
   const deps = { Hono, query: async (...args) => { queries.push(args); return { rows: [] }; }, fetchTutors: async () => [],
     fetchTutorsFromCache: async () => [], fetchSatisfactionFromCache: async () => [], getCacheSyncTime: async () => ({ lastSync: marker }),
     getJstDateParts: () => ({ year: 2026, month: 10 }),
-    aggregateSatisfactionByTutorMonth: rows => ({ fixture: rows.length }), aggregateMinutesQualityEvaluations: () => ({}),
+    aggregateNpsByMonth, aggregateSatisfactionByTutorMonth: rows => ({ fixture: rows.length }), aggregateMinutesQualityEvaluations: () => ({}),
     isVerifiedMinutesQualityEvaluation: () => true, normalizeMinutesQualityEvaluation: value => value,
     exportTutorQualitySnapshot: async () => ({ count: 1 }), weeklyTutorSnapshot: async () => ({ count: 1 }),
     process: { env: { GOOGLE_CACHE_SHEET_ID: marker, GOOGLE_CREDENTIALS_JSON: '{}', TUTOR_SATISFACTION_SHEET_ID: marker } },
@@ -25,7 +26,7 @@ async function fixture(overrides = {}) {
   const key = 'tutorPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   try {
-    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateSatisfactionByTutorMonth, getJstDateParts, getHistoricalTutorDenominators, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, getTutorMonthlyActivity, process, console } = deps;\n`;
+    const prefix = `const deps = globalThis[${JSON.stringify(key)}]; const { Hono, query, fetchTutors, fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime, aggregateNpsByMonth, aggregateSatisfactionByTutorMonth, getJstDateParts, getHistoricalTutorDenominators, aggregateMinutesQualityEvaluations, isVerifiedMinutesQualityEvaluation, normalizeMinutesQualityEvaluation, exportTutorQualitySnapshot, weeklyTutorSnapshot, getTutorMonthlyActivity, process, console } = deps;\n`;
     const app = (await import(`data:text/javascript;base64,${Buffer.from(prefix + source).toString('base64')}`)).default;
     return { app, logs, queries, googleCalls };
   } finally { delete globalThis[key]; }
@@ -71,6 +72,19 @@ test('cache failures preserve sync success fallback and fixed satisfaction error
   const sync = await (await f.app.request('/sync')).json();
   assert.equal(sync.success, true); assert.equal(sync.cache_error, true); assert.equal(sync.deleted, 0); assert.equal(f.queries.length, 0);
   assert.deepEqual(await (await f.app.request('/satisfaction/all')).json(), { success: true, data: {}, cache_error: true, cache_error_message: 'Tutor operation failed' }); safe(f);
+});
+
+test('satisfaction route adds monthly NPS and response counts without exposing individual recommendations', async () => {
+  const f = await fixture({ fetchSatisfactionFromCache: async () => [
+    { year_month: '2026/10', nps_score: '10', student_id: marker },
+    { year_month: '2026/10', nps_score: '8' }
+  ] });
+  const response = await f.app.request('/satisfaction/all');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    success: true, data: { fixture: 2 }, nps_by_month: { '2026/10': { score: 50, count: 2 } }
+  });
+  safe(f);
 });
 
 test('sync skips deactivation if cache rows are invalid or upserts fail', async () => {
