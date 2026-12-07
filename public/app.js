@@ -3701,9 +3701,10 @@ function renderTutorNpsChart(trend) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
+      animation: false,
       interaction: { mode: 'index', intersect: false },
       scales: {
-        x: { ticks: { maxRotation: 0 } },
+        x: { offset: true, ticks: { maxRotation: 0 } },
         y: { min: -100, max: 100, ticks: { stepSize: 50 } }
       },
       plugins: {
