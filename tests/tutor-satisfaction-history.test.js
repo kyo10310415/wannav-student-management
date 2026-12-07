@@ -135,6 +135,8 @@ test('NPS trend preserves time order, gaps, zero scores and answer counts', () =
   assert.deepEqual(Array.from(chart.data.labels), ['2026/10', '2026/11', '2026/12', '2027/01']);
   assert.deepEqual(Array.from(chart.data.datasets[0].data), [57.9, null, 0, -25.5]);
   assert.equal(chart.data.datasets[0].spanGaps, false);
+  assert.equal(chart.options.animation, false);
+  assert.equal(chart.options.scales.x.offset, true);
   assert.equal(chart.options.plugins.tooltip.callbacks.label({ parsed: { y: 0 } }), 'NPS 0.0');
   assert.equal(chart.options.plugins.tooltip.callbacks.afterLabel({ dataIndex: 0 }), '有効回答 152件');
   assert.match(attributes['aria-label'], /2026\/11 有効回答なし、2026\/12 NPS 0\.0（有効回答 1件）/);
