@@ -61,6 +61,7 @@ let students = [];
 let tutors = [];
 let satisfactionData = {}; // tutor employee_id (legacy: tutor_name) -> monthly satisfaction data
 let npsByMonth = {}; // YYYY/M -> { score, count }
+let tutorNpsChart = null;
 let satisfactionDataCacheError = false; // Google API障害時にtrueになる
 let satisfactionLessonCompletionByMonth = {}; // YYYY/M -> 実施済み生徒ID、または過去月の集計人数
 let tutorMonthlyStats = { byEmployeeId: {}, rescheduleByName: {} }; // Monthly helper/reschedule counts
@@ -220,6 +221,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
 // Render header
 function renderHeader() {
+  destroyTutorNpsChart();
   if (typeof refreshExtensionReviewCapability === 'function') refreshExtensionReviewCapability();
   const app = document.getElementById('app');
   
@@ -3336,7 +3338,9 @@ document.addEventListener('change', handleStudentProPlanChange);
 
 // Render Tutors Page
 function renderTutorsPage() {
+  destroyTutorNpsChart();
   const content = document.getElementById('content');
+  const npsTrend = getTutorNpsTrend(npsByMonth);
   const showOverallMetrics = canViewOverallSatisfactionMetrics();
   const past = isPastTutorMonth(selectedTutorYear, selectedTutorMonth);
   const monthData = satisfactionLessonCompletionByMonth[`${selectedTutorYear}/${selectedTutorMonth}`];
@@ -3442,7 +3446,7 @@ function renderTutorsPage() {
         統計情報 <span class="text-sm text-blue-600">(${selectedTutorYear}年${selectedTutorMonth}月)</span>
         ${selectedTeam !== 'all' ? `<span class="text-sm text-blue-600">(${studentDisplayText(selectedTeam)}チーム)</span>` : '<span class="text-sm text-gray-500">(全体)</span>'}
       </h2>
-      ${renderTutorStatistics()}
+      ${renderTutorStatistics(npsTrend)}
     </div>
 
     <!-- Tutor List -->
@@ -3516,6 +3520,8 @@ function renderTutorsPage() {
     ` : ''}
   `;
   
+  renderTutorNpsChart(npsTrend);
+
   // Load absence stats for current month (only for leaders and admins)
   if (currentUser && (currentUser.role === 'admin' || currentUser.role === 'leader')) {
     fetchAbsenceStats(selectedStatsYear, selectedStatsMonth);
@@ -3641,8 +3647,80 @@ function handleTeamFilterChange(team) {
   renderTutorsPage();
 }
 
+function getTutorNpsTrend(monthlyNps) {
+  const months = new Map();
+  for (const [key, result] of Object.entries(monthlyNps)) {
+    if (!/^\d{4}\/(?:[1-9]|1[0-2])$/.test(key) || !Number.isFinite(result?.score)) continue;
+    const [year, month] = key.split('/').map(Number);
+    months.set(year * 12 + month - 1, result);
+  }
+  if (!months.size) return [];
+
+  const firstMonth = Math.min(...months.keys());
+  const lastMonth = Math.max(...months.keys());
+  const trend = [];
+  for (let index = firstMonth; index <= lastMonth; index++) {
+    const year = Math.floor(index / 12);
+    const month = index % 12 + 1;
+    const result = months.get(index);
+    trend.push({
+      label: `${year}/${String(month).padStart(2, '0')}`,
+      score: result?.score ?? null,
+      count: result?.count ?? 0
+    });
+  }
+  return trend;
+}
+
+function destroyTutorNpsChart() {
+  tutorNpsChart?.destroy();
+  tutorNpsChart = null;
+}
+
+function renderTutorNpsChart(trend) {
+  const canvas = document.getElementById('tutor-nps-trend');
+  if (!canvas) return;
+
+  const description = trend.map(({ label, score, count }) =>
+    `${label} ${score === null ? '有効回答なし' : `NPS ${score.toFixed(1)}（有効回答 ${count}件）`}`
+  ).join('、');
+  canvas.setAttribute('aria-label', `月別NPSの推移。${description}`);
+  tutorNpsChart = new Chart(canvas, {
+    type: 'line',
+    data: {
+      labels: trend.map(month => month.label),
+      datasets: [{
+        label: 'NPS',
+        data: trend.map(month => month.score),
+        borderColor: '#0f766e',
+        backgroundColor: '#0f766e',
+        pointRadius: 4,
+        spanGaps: false
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      scales: {
+        x: { ticks: { maxRotation: 0 } },
+        y: { min: -100, max: 100, ticks: { stepSize: 50 } }
+      },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ({ parsed }) => `NPS ${parsed.y.toFixed(1)}`,
+            afterLabel: ({ dataIndex }) => `有効回答 ${trend[dataIndex].count}件`
+          }
+        }
+      }
+    }
+  });
+}
+
 // Render tutor statistics
-function renderTutorStatistics() {
+function renderTutorStatistics(npsTrend = []) {
   const showOverallMetrics = canViewOverallSatisfactionMetrics();
   // Always use all active tutors for statistics (no filter applied)
   const allActiveTutors = tutors.filter(t => 
@@ -3877,6 +3955,12 @@ function renderTutorStatistics() {
           <div class="text-sm text-gray-600 mb-1">全体満足度スコア平均</div>
           <div class="text-3xl font-bold ${overallAllSatisfactionScoreColor}">${overallAllSatisfactionScore}</div>
         </div>` : ''}
+      </div>
+      <div class="mt-4 rounded-lg border border-gray-200 p-4">
+        <h4 class="mb-3 font-semibold text-gray-800">月別NPSの推移</h4>
+        ${npsTrend.length && typeof Chart === 'function'
+          ? '<div class="relative h-56 sm:h-64"><canvas id="tutor-nps-trend" role="img"></canvas></div>'
+          : `<p class="text-sm text-gray-500">${npsTrend.length ? 'グラフを読み込めませんでした' : '月別NPSのデータがありません'}</p>`}
       </div>
     </div>
     
@@ -8268,6 +8352,7 @@ async function verifySession() {
  * Show login page
  */
 function showLoginPage() {
+  destroyTutorNpsChart();
   if (typeof clearAllBroadcastAuthenticatedImages === 'function') clearAllBroadcastAuthenticatedImages();
   closeEditDiscordModal();
   if (typeof clearAllRedListAuthenticatedImages === 'function') clearAllRedListAuthenticatedImages();
