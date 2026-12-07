@@ -1271,12 +1271,12 @@ function syncSatisfactionData() {
     let destSheet = destSs.getSheetByName('レッスン満足度データ');
     if (!destSheet) destSheet = destSs.insertSheet('レッスン満足度データ');
 
-    // A～Gは既存仕様を維持。H～Kに新評価、Lに回答時点のTutor従業員IDを保存する。
-    destSheet.getRange(1, 1, 1, 12).setValues([[
+    // A～Lは既存仕様を維持し、MにWannaVの推奨度を保存する。
+    destSheet.getRange(1, 1, 1, 13).setValues([[
       'タイムスタンプ', '年月', '生徒名', 'Tutor名', '満足度', '理由', '学籍番号',
-      '寄り添い', 'アドバイス', '分かりやすさ', '相談しやすさ', '担当Tutor従業員ID'
+      '寄り添い', 'アドバイス', '分かりやすさ', '相談しやすさ', '担当Tutor従業員ID', 'WannaV推奨度'
     ]]);
-    destSheet.getRange(1, 1, 1, 12).setFontWeight('bold');
+    destSheet.getRange(1, 1, 1, 13).setFontWeight('bold');
 
     // 既に保存済みの2026年10月以降のTutor従業員IDを引き継ぐ。
     const existingTutorByStudentMonth = {};
@@ -1290,13 +1290,13 @@ function syncSatisfactionData() {
         if (monthValue !== null && monthValue >= SATISFACTION_CUTOFF_VALUE) {
           const studentId = normalizeSatisfactionStudentId(row[6]);
           if (studentId && row[11]) existingTutorByStudentMonth[`${studentId}|${yearMonth}`] = row[11];
-          replaceRowA1Ranges.push(`A${index + 2}:L${index + 2}`);
+          replaceRowA1Ranges.push(`A${index + 2}:M${index + 2}`);
         }
       });
     }
 
     const latestByStudentMonth = {};
-    // A～Sを一括取得: A=日時, E=学籍番号, N=満足度, O～R=評価4項目, S=理由
+    // A～Sを一括取得: A=日時, E=学籍番号, G=WannaV推奨度, N=満足度, O～R=評価4項目, S=理由
     const sourceRows = sourceSheet.getRange(2, 1, lastRow - 1, 19).getValues();
     sourceRows.forEach(row => {
       const timestamp = row[0];
@@ -1322,6 +1322,7 @@ function syncSatisfactionData() {
       .sort((a, b) => a.timestampMs - b.timestampMs)
       .map(item => {
         const row = item.row;
+        const npsScore = row[6];
         const tutorEmployeeId = existingTutorByStudentMonth[item.key]
           || tutorEmployeeIdByStudentId[item.studentId]
           || '';
@@ -1339,7 +1340,8 @@ function syncSatisfactionData() {
           row[15] !== '' ? row[15] : '', // P: アドバイス
           row[16] !== '' ? row[16] : '', // Q: 分かりやすさ
           row[17] !== '' ? row[17] : '', // R: 相談しやすさ
-          tutorEmployeeId
+          tutorEmployeeId,
+          Number.isInteger(npsScore) && npsScore >= 0 && npsScore <= 10 ? npsScore : '' // G: WannaV推奨度
         ];
       });
 
@@ -1347,7 +1349,7 @@ function syncSatisfactionData() {
     if (replaceRowA1Ranges.length > 0) destSheet.getRangeList(replaceRowA1Ranges).clearContent();
     if (outputRows.length > 0) {
       const appendStartRow = Math.max(destSheet.getLastRow() + 1, 2);
-      destSheet.getRange(appendStartRow, 1, outputRows.length, 12).setValues(outputRows);
+      destSheet.getRange(appendStartRow, 1, outputRows.length, 13).setValues(outputRows);
     }
 
     Logger.log(`${outputRows.length}件の2026年10月以降の満足度データを書き込み完了`);

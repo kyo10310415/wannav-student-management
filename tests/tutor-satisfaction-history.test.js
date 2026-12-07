@@ -67,6 +67,7 @@ test('month-end assignments and status feed historical totals after transfer and
     studentDisplayAttribute: String,
     selectedTutorYear: 2026,
     selectedTutorMonth: 9,
+    npsByMonth: { '2026/10': { score: -12.5, count: 8 }, '2026/11': { score: 0, count: 1 } },
     canViewOverallSatisfactionMetrics: () => true,
     getTutorSatisfactionData: () => ({ '2026/9': { count: 1, average: 9 } }),
     tutors: ['A', 'B'].map(notion_name => ({
@@ -84,6 +85,7 @@ test('month-end assignments and status feed historical totals after transfer and
   const tutorA = { notion_name: 'A' };
   const tutorB = { notion_name: 'B' };
   const historicalStats = app.renderTutorStatistics();
+  assert.match(historicalStats, /WannaV推奨度（NPS）[\s\S]*?有効回答なし/);
   assert.match(historicalStats, /50\.00%/);
   assert.match(historicalStats, /66\.67%/);
   assert.equal(app.getOverallSatisfactionDenominator(tutorA, 2026, 10), 2);
@@ -98,6 +100,10 @@ test('month-end assignments and status feed historical totals after transfer and
   assert.equal(app.getOverallSatisfactionDenominator({ notion_name: 'New' }, 2026, 9), 0);
   assert.equal(app.getSatisfactionDenominator(tutorA, 2026, 8), null);
   assert.equal(app.renderTutorStatistics(), historicalStats);
+  app.selectedTutorMonth = 10;
+  assert.match(app.renderTutorStatistics(), /WannaV推奨度（NPS）[\s\S]*?>-12\.5<[\s\S]*?有効回答 8件/);
+  app.selectedTutorMonth = 11;
+  assert.match(app.renderTutorStatistics(), /WannaV推奨度（NPS）[\s\S]*?>0\.0<[\s\S]*?有効回答 1件/);
 });
 
 test('months without a roster use weekly counts, preserving zero and missing values', async () => {

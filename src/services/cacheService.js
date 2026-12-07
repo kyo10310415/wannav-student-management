@@ -174,7 +174,7 @@ export async function fetchSatisfactionFromCache(spreadsheetId, requestOptions) 
     
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'レッスン満足度データ!A2:L',
+      range: 'レッスン満足度データ!A2:M',
     }, requestOptions);
 
     const rows = response.data.values || [];
@@ -193,6 +193,7 @@ export async function fetchSatisfactionFromCache(spreadsheetId, requestOptions) 
       clarity_score: row[9] || null,
       approachability_score: row[10] || null,
       tutor_employee_id: row[11] || null,
+      nps_score: row[12] ?? null,
     }));
   } catch (error) {
     console.error('Error fetching satisfaction from cache:');

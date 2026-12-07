@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  aggregateNpsByMonth,
   aggregateSatisfactionByTutorMonth,
   calculateSatisfactionMetricVariants,
   calculateSatisfactionMetrics,
@@ -10,6 +11,33 @@ import {
   getTutorSatisfactionMonthData,
   isLessonCompletionFilterActive
 } from '../src/services/tutorSatisfactionService.js';
+
+test('aggregates monthly NPS from valid recommendation scores regardless of tutor assignment', () => {
+  const october = (student_id, nps_score, day = '01') => ({
+    student_id, nps_score, year_month: '2026/10', timestamp: `2026-10-${day}T01:00:00Z`
+  });
+  const result = aggregateNpsByMonth([
+    october('s－1', 0),
+    october('S-1', '9', '02'),
+    october('S-2', 10),
+    october('S-3', 8),
+    october('S-4', 7),
+    october('S-5', 6),
+    october('S-6', 10),
+    october('S-6', '', '02'),
+    ...[null, undefined, ' ', -1, 11, '9pt', 8.5].map((score, index) => october(`INVALID-${index}`, score)),
+    { year_month: '2026/9' },
+    { year_month: '2026/11', nps_score: 0 },
+    { year_month: '2026/12', nps_score: 7 },
+    { year_month: '2026/13', nps_score: 9 },
+    { year_month: 'invalid', nps_score: 10 }
+  ]);
+  assert.deepEqual(result, {
+    '2026/10': { score: 20, count: 5 },
+    '2026/11': { score: -100, count: 1 },
+    '2026/12': { score: 0, count: 1 }
+  });
+});
 
 test('aggregates satisfaction records by tutor and month', () => {
   const result = aggregateSatisfactionByTutorMonth([

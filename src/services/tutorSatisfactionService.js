@@ -88,6 +88,32 @@ export function aggregateSatisfactionByTutorMonth(records) {
   return result;
 }
 
+export function aggregateNpsByMonth(records) {
+  const countsByMonth = new Map();
+
+  for (const record of selectLatestSatisfactionRecords(records)) {
+    const monthValue = parseYearMonthValue(record.year_month);
+    const month = monthValue % 100;
+    const rawScore = record.nps_score;
+    if (monthValue === null || month < 1 || month > 12 || !/^(10|[0-9])$/.test(String(rawScore).trim())) continue;
+
+    const score = Number(rawScore);
+    const yearMonth = `${Math.floor(monthValue / 100)}/${month}`;
+    if (!countsByMonth.has(yearMonth)) {
+      countsByMonth.set(yearMonth, { count: 0, promoters: 0, detractors: 0 });
+    }
+    const counts = countsByMonth.get(yearMonth);
+    counts.count++;
+    if (score >= 9) counts.promoters++;
+    if (score <= 6) counts.detractors++;
+  }
+
+  return Object.fromEntries([...countsByMonth].map(([month, { count, promoters, detractors }]) => [
+    month,
+    { score: 100 * (promoters - detractors) / count, count }
+  ]));
+}
+
 function parseOptionalScore(value) {
   if (value === null || value === undefined || value === '') return null;
   const score = Number(value);

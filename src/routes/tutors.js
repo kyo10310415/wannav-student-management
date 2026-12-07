@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { query } from '../db/connection.js';
 import { fetchTutors } from '../services/notionService.js';
 import { fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime } from '../services/cacheService.js';
-import { aggregateSatisfactionByTutorMonth, getJstDateParts } from '../services/tutorSatisfactionService.js';
+import { aggregateNpsByMonth, aggregateSatisfactionByTutorMonth, getJstDateParts } from '../services/tutorSatisfactionService.js';
 import { getHistoricalTutorDenominators } from '../services/tutorSatisfactionHistoryService.js';
 import {
   aggregateMinutesQualityEvaluations,
@@ -512,7 +512,7 @@ app.put('/:id/section', async (c) => {
 
 /**
  * GET /api/tutors/satisfaction/all
- * Get satisfaction data for all tutors with monthly averages
+ * Get monthly satisfaction averages by tutor and overall NPS by month.
  */
 app.get('/satisfaction/all', async (c) => {
   try {
@@ -540,7 +540,8 @@ app.get('/satisfaction/all', async (c) => {
     
     return c.json({
       success: true,
-      data: result
+      data: result,
+      nps_by_month: aggregateNpsByMonth(satisfactionData)
     });
   } catch (error) {
     console.error("Error fetching satisfaction data:");
