@@ -10,6 +10,7 @@ async function fixture({ fail = false, disabled = false, monthEnd = true } = {})
   const names = ['sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
   const deps = Object.fromEntries(names.map(name => [name, provider(name)]));
   deps.sendMonthlyBookingNotifications = provider('sendMonthlyBookingNotifications');
+  deps.sendTutorBookingNotifications = provider('sendTutorBookingNotifications');
   deps.internalFetch = async (...args) => { const result = await provider('internalFetch')(...args); return { json: async () => result }; };
   const imports = { './jobs/vqDiagnosisChecker.js': { default: provider('vqDiagnosisChecker') }, './db/connection.js': { query: provider('query') } };
   const source = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
@@ -23,7 +24,7 @@ async function fixture({ fail = false, disabled = false, monthEnd = true } = {})
 test('all scheduled job errors and initial recovery hide provider diagnostics', async () => {
   const f = await fixture({ fail: true });
   for (const job of f.schedules) await job.callback();
-  assert.equal(f.schedules.length, 23);
+  assert.equal(f.schedules.length, 24);
   assert.equal(f.logs.join('\n').includes(marker), false);
   assert.equal(f.calls.some(call => call.name === 'query'), true);
 });
@@ -34,6 +35,8 @@ test('successful scheduled jobs retain calls and Tokyo schedule configuration wi
   assert.equal(f.schedules.every(job => job.options.timezone === 'Asia/Tokyo'), true);
   assert.equal(f.schedules.filter(job => job.expression === '0 17 5,10,20,25 * *').length, 1);
   assert.equal(f.calls.filter(call => call.name === 'sendMonthlyBookingNotifications').length, 1);
+  assert.equal(f.schedules.filter(job => job.expression === '0 17 6,11,15,25,28-30 * *').length, 1);
+  assert.equal(f.calls.filter(call => call.name === 'sendTutorBookingNotifications').length, 1);
   for (const name of ['weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyTutorSatisfactionExport','captureTutorMonthSnapshot','minutesAutoGenerate','vqDiagnosisChecker','recoverPendingBroadcastJobs']) assert.equal(f.calls.some(call => call.name === name), true, name);
   assert.equal(f.calls.filter(call => call.name === 'internalFetch').length, 3);
   assert.equal(f.calls.filter(call => call.name === 'query').length, 1);
@@ -43,6 +46,7 @@ test('disabled reminder settings retain registration behavior', async () => {
   assert.equal(f.schedules.length, 19);
   for (const job of f.schedules) await job.callback();
   assert.equal(f.schedules.some(job => job.expression === '0 17 5,10,20,25 * *'), false);
+  assert.equal(f.schedules.some(job => job.expression === '0 17 6,11,15,25,28-30 * *'), false);
   for (const name of ['sendDailyReminders','sendDailyStatsReport','sendLessonReportReminder']) assert.equal(f.calls.some(call => call.name === name), false);
 });
 test('month-end gates still skip monthly tutor jobs on ordinary days', async () => {

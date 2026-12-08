@@ -61,6 +61,7 @@ import sendDailyReportReminder from './jobs/dailyReportReminder.js';
 import { sendExtensionLessonReminders } from './jobs/extensionLessonReminder.js';
 import { sendSurveyReminderNotifications } from './jobs/surveyReminderNotification.js';
 import { sendMonthlyBookingNotifications } from './jobs/monthlyBookingNotifications.js';
+import { sendTutorBookingNotifications } from './jobs/tutorBookingNotifications.js';
 import { dailyRedListUpdate } from './jobs/redListDaily.js';
 import { monthlyRedListReset } from './jobs/redListMonthly.js';
 import { monthlyTutorSatisfactionExport } from './jobs/tutorSatisfactionExport.js';
@@ -265,6 +266,17 @@ if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
       }
     } catch {
       console.error('[Monthly Booking] Job failed');
+    }
+  }, { timezone: 'Asia/Tokyo' });
+  cron.schedule('0 17 6,11,15,25,28-30 * *', async () => {
+    try {
+      const summary = await sendTutorBookingNotifications();
+      if (summary) {
+        const { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed } = summary;
+        console.log('[Tutor Booking] Delivery summary', { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed });
+      }
+    } catch {
+      console.error('[Tutor Booking] Job failed');
     }
   }, { timezone: 'Asia/Tokyo' });
 } else {

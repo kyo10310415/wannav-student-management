@@ -1843,6 +1843,20 @@ const migrations = [
       );
     `,
     down: 'DROP TABLE IF EXISTS monthly_booking_notifications;'
+  },
+  {
+    version: 65,
+    name: 'tutor_booking_notifications',
+    up: `
+      CREATE TABLE IF NOT EXISTS tutor_booking_notifications (
+        scheduled_on DATE NOT NULL,
+        tutor_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        sent_at TIMESTAMPTZ,
+        PRIMARY KEY (scheduled_on, tutor_user_id)
+      );
+    `,
+    down: 'DROP TABLE IF EXISTS tutor_booking_notifications;'
   }
 ];
 
