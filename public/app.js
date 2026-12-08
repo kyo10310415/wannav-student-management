@@ -8813,7 +8813,7 @@ function showEditBookingLinksModal(button) {
         <div class="bg-teal-50 border border-teal-200 rounded-lg p-4 text-sm text-teal-900">
           <strong>${escapeHtml(tutorName)}</strong>（${escapeHtml(email)}）の予約URL
         </div>
-        <p class="text-sm text-gray-600">Discord投稿に設定したURLが含まれている場合、このTutorの担当生徒を「予約リンク送付済み」と判定します。</p>
+          <p class="text-sm text-gray-600">設定したURLを含むDiscordの手動投稿は投稿日が属する月に、自動送信した予約案内は対象のレッスン月に「予約リンク送付済み」として反映します。</p>
         <div>
           <label for="booking-links-regular-url" class="block text-sm font-semibold text-gray-700 mb-1">通常レッスン予約URL</label>
           <input id="booking-links-regular-url" type="url" value="${escapeHtml(regularUrl || '').replace(/"/g, '&quot;')}"

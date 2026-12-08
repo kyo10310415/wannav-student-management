@@ -36,7 +36,8 @@ function messageContainsBookingUrl(content, bookingUrl) {
 }
 
 export function resolveTutorBookingLink(student) {
-  const isPro = /pro/i.test(String(student?.contract_plan || ''));
+  const contractPlan = String(student?.contract_plan || '').normalize('NFKC').trim();
+  const isPro = /^(?:pro|プロ)プラン$/i.test(contractPlan);
   const lessonType = isPro ? 'PROプランレッスン' : '通常レッスン';
   const tutorName = String(student?.booking_tutor_name || student?.homeroom_tutor || '').trim();
 
@@ -56,12 +57,22 @@ export function resolveTutorBookingLink(student) {
   };
 }
 
+function bookingDelivery(message) {
+  return {
+    bookingLinkSent: Boolean(message),
+    bookingMessageId: message?.id || null,
+    bookingMessageAt: message?.createdAt || null
+  };
+}
+
 export function classifyFunnelDiscordMessages({
   messages,
   studentDiscordId,
   bookingUrl,
   bookingStartAt,
   bookingEndAt,
+  automaticBooking = null,
+  automaticMessageIds = new Set(),
   noShowEvents = [],
   now = new Date()
 }) {
@@ -70,12 +81,16 @@ export function classifyFunnelDiscordMessages({
     .sort((a, b) => a.createdAt - b.createdAt);
   const studentId = String(studentDiscordId || '');
 
-  const bookingMessage = sortedMessages.find(message =>
+  const bookingInHistory = sortedMessages.find(message =>
     message.createdAt >= bookingStartAt &&
     message.createdAt < bookingEndAt &&
+    !automaticMessageIds.has(message.id) &&
     String(message.author?.id || '') !== studentId &&
     messageContainsBookingUrl(message.content, bookingUrl)
   );
+  const bookingMessage = automaticBooking && (!bookingInHistory || automaticBooking.createdAt < bookingInHistory.createdAt)
+    ? automaticBooking
+    : bookingInHistory;
 
   const noShows = noShowEvents.map(event => {
     const eventAt = new Date(event.event_at);
@@ -102,9 +117,7 @@ export function classifyFunnelDiscordMessages({
   });
 
   return {
-    bookingLinkSent: Boolean(bookingMessage),
-    bookingMessageId: bookingMessage?.id || null,
-    bookingMessageAt: bookingMessage?.createdAt || null,
+    ...bookingDelivery(bookingMessage),
     noShows
   };
 }
@@ -212,7 +225,7 @@ async function runFunnelDiscordScan(jobId, year, month) {
       [jobId]
     );
 
-    const [studentsResult, reservationsResult, noShowsResult, discordInfo] = await Promise.all([
+    const [studentsResult, reservationsResult, noShowsResult, discordInfo, automaticResult] = await Promise.all([
       query(`
         SELECT
           s.student_id,
@@ -255,7 +268,19 @@ async function runFunnelDiscordScan(jobId, year, month) {
             AND lr.lesson_result = '無断キャンセル'`,
         [bounds.startDate, bounds.nextMonthStart]
       ),
-      fetchStudentBroadcastInfo()
+      fetchStudentBroadcastInfo(),
+      query(
+        `SELECT student_id, target_month::text, discord_message_id, sent_at
+           FROM monthly_booking_notifications
+          WHERE sent_at IS NOT NULL
+            AND discord_message_id IS NOT NULL
+            AND (target_month = $1::date OR (scheduled_on >= $1::date AND scheduled_on < $2::date))
+          ORDER BY sent_at, discord_message_id`,
+        [bounds.startDate, bounds.nextMonthStart]
+      ).catch(error => {
+        if (error.code !== '42P01') throw error;
+        return { rows: [] }; // This table is added by the monthly booking notification migration.
+      })
     ]);
 
     const reservationCounts = new Map(reservationsResult.rows.map(row => [
@@ -282,6 +307,16 @@ async function runFunnelDiscordScan(jobId, year, month) {
     const candidateIds = new Set([...unreservedByStudent.keys(), ...noShowsByStudent.keys()]);
     const discordInfoMap = new Map(discordInfo.map(info => [normalizeFunnelStudentId(info.studentId), info]));
 
+    const automaticMessageIds = new Set();
+    const automaticBookings = new Map();
+    for (const delivery of automaticResult.rows) {
+      automaticMessageIds.add(delivery.discord_message_id);
+      const studentId = normalizeFunnelStudentId(delivery.student_id);
+      if (delivery.target_month === bounds.startDate && !automaticBookings.has(studentId)) {
+        automaticBookings.set(studentId, { id: delivery.discord_message_id, createdAt: delivery.sent_at });
+      }
+    }
+
     await query(
       `UPDATE funnel_discord_scan_jobs SET total_count = $2 WHERE id = $1`,
       [jobId, candidateIds.size]
@@ -295,6 +330,7 @@ async function runFunnelDiscordScan(jobId, year, month) {
       const info = discordInfoMap.get(studentId);
       const bookingLink = unreservedStudent ? resolveTutorBookingLink(unreservedStudent) : null;
       const bookingUrl = bookingLink?.url || null;
+      const automaticBooking = automaticBookings.get(studentId);
       const latestNoShowDeadline = noShowEvents.reduce((latest, event) => {
         const deadline = new Date(new Date(event.event_at).getTime() + (7 * 24 * 60 * 60 * 1000));
         return deadline > latest ? deadline : latest;
@@ -310,10 +346,12 @@ async function runFunnelDiscordScan(jobId, year, month) {
           bookingUrl,
           bookingStartAt: bounds.startAt,
           bookingEndAt: bounds.endAt,
+          automaticBooking,
+          automaticMessageIds,
           noShowEvents
         });
         if (unreservedStudent) {
-          const bookingError = bookingLink.error;
+          const bookingError = automaticBooking ? null : bookingLink.error;
           await upsertBookingCheck(
             jobId,
             bounds.yearMonth,
@@ -327,9 +365,16 @@ async function runFunnelDiscordScan(jobId, year, month) {
           await upsertNoShowCheck(jobId, bounds.yearMonth, eventResult, eventResult);
         }
       } catch (error) {
-        errorCount++;
+        const confirmedBooking = unreservedStudent && automaticBooking;
+        if (!confirmedBooking || noShowEvents.length) errorCount++;
         const errorMessage = 'Discord history scan failed';
-        if (unreservedStudent) await upsertBookingCheck(jobId, bounds.yearMonth, unreservedStudent.student_id, null, errorMessage);
+        if (unreservedStudent) {
+          await upsertBookingCheck(
+            jobId, bounds.yearMonth, unreservedStudent.student_id,
+            confirmedBooking ? bookingDelivery(confirmedBooking) : null,
+            confirmedBooking ? null : errorMessage
+          );
+        }
         for (const event of noShowEvents) await upsertNoShowCheck(jobId, bounds.yearMonth, event, null, errorMessage);
         console.error('[Funnel Discord] Student scan failed');
       }
