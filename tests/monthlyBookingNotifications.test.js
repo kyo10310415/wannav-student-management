@@ -76,6 +76,31 @@ test('20th sends next month’s link even when the student has already booked tw
   assert.deepEqual(f.confirmed, [['2026-12-20', 'S1', '1'], ['2026-12-20', 'S2', '2']]);
 });
 
+test('booking links and reminders mention only the student with a valid ID for that chat', async () => {
+  const verified = '123456789012345678';
+  const conflicting = '456789012345678901';
+  const f = fixture([recipient('S1'), recipient('S2'), recipient('S3'), recipient('S4')], {
+    contacts: [
+      { studentId: 'S1', chatUrl: 'https://discord.com/channels/123/1000', discordId: verified },
+      { studentId: 'S2', chatUrl: 'https://discord.com/channels/123/1001', discordId: '@everyone' },
+      { studentId: 'S3', chatUrl: 'https://discord.com/channels/123/1002' },
+      { studentId: 'S4', chatUrl: 'https://discord.com/channels/123/1003', discordId: verified },
+      { studentId: 'S4', chatUrl: 'https://discord.com/channels/123/1003', discordId: conflicting }
+    ]
+  });
+
+  for (const day of [20, 25]) {
+    assert.equal((await f.run(`2026-12-${day}T08:00:00Z`)).sent, 4);
+    const [first, ...withoutMention] = f.attempts.slice(-4).map(attempt => attempt.payload);
+    assert.ok(first.content.startsWith(`<@${verified}>\n\nお世話になっております。`));
+    assert.deepEqual(first.allowedMentions, { parse: [], users: [verified] });
+    for (const payload of withoutMention) {
+      assert.ok(payload.content.startsWith('お世話になっております。'));
+      assert.deepEqual(payload.allowedMentions, { parse: [] });
+    }
+  }
+});
+
 test('25th uses next month’s counts and explicit months in both reminder variants', async () => {
   const f = fixture([recipient('S1'), recipient('S2', { reservation_count: 1 })]);
   await f.run('2026-12-25T08:00:00Z');
