@@ -57,6 +57,13 @@ test('selects the assigned tutor booking URL for each lesson plan', () => {
     url: 'https://booking.example/tutor-a/pro',
     error: null
   });
+  assert.deepEqual(resolveTutorBookingLink({
+    ...baseStudent,
+    contract_plan: '非PROプラン'
+  }), {
+    url: 'https://booking.example/tutor-a/regular',
+    error: null
+  });
 });
 
 test('reports missing tutor mapping and missing tutor-specific booking URLs', () => {

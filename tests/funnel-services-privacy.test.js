@@ -11,7 +11,8 @@ const student = { student_id: marker, status: 'アクティブ', contract_plan: 
   booking_tutor_name: marker, booking_user_id: 1, funnel_regular_booking_url: 'https://fixture.example.test/' + marker };
 let sequence = 0;
 async function fixture({ queryFail = false, failScan = false, failChannel = false, failPage = false, sheetFail = false,
-  active = false, latest = false, missingInfo = false, students = [student] } = {}) {
+  active = false, latest = false, missingInfo = false, students = [student],
+  automaticDeliveries = [], manualBooking = true } = {}) {
   const logs = [], queries = [], pages = [], channels = [], queued = [], builds = [], sheets = [];
   const query = async (sql, params) => {
     queries.push({ sql, params });
@@ -21,13 +22,23 @@ async function fixture({ queryFail = false, failScan = false, failChannel = fals
     if (sql.includes('SELECT * FROM funnel_discord_scan_jobs WHERE id')) return { rows: [{ id: marker }] };
     if (sql.includes("status = 'completed'") && sql.includes('SELECT')) return { rows: latest ? [{ id: marker }] : [] };
     if (sql.includes('FROM students')) return { rows: students };
+    if (sql.includes('FROM monthly_booking_notifications')) return { rows: automaticDeliveries };
     if (sql.includes('FROM lesson_reports lr')) return { rows: [{ id: 42, student_id: marker, lesson_date: '2025-01-02', event_at: '2025-01-02T00:00:00Z' }] };
     if (sql.includes('FROM funnel_booking_link_checks')) return { rows: [{ student_id: marker, scan_status: 'success', link_sent: true }] };
     if (sql.includes('FROM funnel_no_show_followups')) return { rows: [{ student_id: marker, scan_status: 'success', student_contacted: true, tutor_reminder_sent: true }] };
     return { rows: [] };
   };
-  const messages = [{ id: marker + '-staff-message', createdAt: new Date('2025-01-03T00:00:00Z'), author: { id: 'staff', bot: false }, content: student.funnel_regular_booking_url },
-    { id: marker + '-student-message', createdAt: new Date('2025-01-04T00:00:00Z'), author: { id: marker, bot: false }, content: marker }];
+  const messages = [
+    { id: marker + '-student-message', createdAt: new Date('2025-01-04T00:00:00Z'), author: { id: marker, bot: false }, content: marker },
+    ...automaticDeliveries.map(delivery => ({
+      id: delivery.discord_message_id, createdAt: delivery.sent_at,
+      author: { id: 'notification-bot', bot: true }, content: student.funnel_regular_booking_url
+    }))
+  ];
+  if (manualBooking) messages.push({
+    id: marker + '-staff-message', createdAt: new Date('2025-01-03T00:00:00Z'),
+    author: { id: 'staff', bot: false }, content: student.funnel_regular_booking_url
+  });
   const deps = { query, randomUUID: () => 'fixture-job', isFunnelEligibleStudent, normalizeFunnelStudentId,
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])),
     process: { env: { SATISFACTION_SPREADSHEET_ID: marker } }, setImmediate: callback => { queued.push(callback); },
@@ -81,6 +92,32 @@ test('scan success keeps dispatch, classification, SQL progress and booking/no-s
   assert.deepEqual(f.queries.find(call => call.sql.includes('SET processed_count =')).params, ['funnel_2025-01_fixture-job', 1, 0]);
   assert.deepEqual(f.queries.at(-1).params, ['funnel_2025-01_fixture-job', 0]);
   assert.deepEqual(f.channels, ['222']); assert.equal(f.pages[0].limit, 100); assert.equal(typeof f.pages[0].before, 'string'); safe(f);
+});
+
+test('scan credits automated booking deliveries in the target month while retaining manual posts', async () => {
+  const previousMonthDelivery = {
+    student_id: marker, target_month: '2025-01-01', discord_message_id: 'automatic-january',
+    sent_at: new Date('2024-12-20T08:00:00Z')
+  };
+  const nextMonthDelivery = {
+    student_id: marker, target_month: '2025-02-01', discord_message_id: 'automatic-february',
+    sent_at: new Date('2025-01-25T08:00:00Z')
+  };
+  for (const [options, expectedId] of [
+    [{ automaticDeliveries: [previousMonthDelivery, nextMonthDelivery] }, 'automatic-january'],
+    [{ automaticDeliveries: [nextMonthDelivery] }, marker + '-staff-message'],
+    [{ automaticDeliveries: [nextMonthDelivery], manualBooking: false }, null],
+    [{ automaticDeliveries: [previousMonthDelivery], failChannel: true }, 'automatic-january']
+  ]) {
+    const f = await fixture(options);
+    await runQueued(f);
+    const lookup = f.queries.find(call => call.sql.includes('FROM monthly_booking_notifications'));
+    assert.deepEqual(lookup.params, ['2025-01-01', '2025-02-01']);
+    const booking = f.queries.find(call => call.sql.includes('INSERT INTO funnel_booking_link_checks'));
+    assert.deepEqual(booking.params.slice(3, 5), [Boolean(expectedId), expectedId]);
+    assert.deepEqual(booking.params.slice(6), ['success', null]);
+    safe(f);
+  }
 });
 
 test('student-level failures store fixed diagnostics while retaining error progress and final completion', async () => {

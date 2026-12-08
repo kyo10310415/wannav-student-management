@@ -1827,6 +1827,22 @@ const migrations = [
     name: 'tutor_monthly_snapshots',
     up: TUTOR_MONTHLY_SNAPSHOT_SCHEMA,
     down: 'DROP TABLE IF EXISTS tutor_monthly_snapshots;'
+  },
+  {
+    version: 64,
+    name: 'monthly_booking_notifications',
+    up: `
+      CREATE TABLE IF NOT EXISTS monthly_booking_notifications (
+        scheduled_on DATE NOT NULL,
+        student_id VARCHAR(50) NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+        target_month DATE NOT NULL,
+        claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        sent_at TIMESTAMPTZ,
+        discord_message_id TEXT,
+        PRIMARY KEY (scheduled_on, student_id)
+      );
+    `,
+    down: 'DROP TABLE IF EXISTS monthly_booking_notifications;'
   }
 ];
 

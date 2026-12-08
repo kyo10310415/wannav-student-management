@@ -60,6 +60,7 @@ import sendLessonReportReminder from './jobs/lessonReportReminder.js';
 import sendDailyReportReminder from './jobs/dailyReportReminder.js';
 import { sendExtensionLessonReminders } from './jobs/extensionLessonReminder.js';
 import { sendSurveyReminderNotifications } from './jobs/surveyReminderNotification.js';
+import { sendMonthlyBookingNotifications } from './jobs/monthlyBookingNotifications.js';
 import { dailyRedListUpdate } from './jobs/redListDaily.js';
 import { monthlyRedListReset } from './jobs/redListMonthly.js';
 import { monthlyTutorSatisfactionExport } from './jobs/tutorSatisfactionExport.js';
@@ -255,6 +256,17 @@ if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
   }, {
     timezone: 'Asia/Tokyo'
   });
+  cron.schedule('0 17 5,10,20,25 * *', async () => {
+    try {
+      const summary = await sendMonthlyBookingNotifications();
+      if (summary) {
+        const { eligible, sent, skippedLink, skippedChannel, alreadyClaimed, unconfirmed } = summary;
+        console.log('[Monthly Booking] Delivery summary', { eligible, sent, skippedLink, skippedChannel, alreadyClaimed, unconfirmed });
+      }
+    } catch {
+      console.error('[Monthly Booking] Job failed');
+    }
+  }, { timezone: 'Asia/Tokyo' });
 } else {
   console.log('Discord automatic reminders: DISABLED (DISCORD_REMINDERS_ENABLED=false)');
 }
