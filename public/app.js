@@ -3455,8 +3455,9 @@ function renderTutorsPage() {
         <i class="fas fa-chalkboard-teacher mr-2"></i>
         Tutor一覧 <span class="text-sm text-gray-500">${monthData?.history?.roster ? '（月末時点）' : '（アクティブ・Tutor職種のみ）'}</span>
       </h2>
+      <p class="mb-3 text-sm text-gray-600">予約率は、担当アクティブ生徒のうち、表示月に2回以上予約した割合です。${past ? '過去月は月末の保存値を表示します。' : ''}</p>
       <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200">
+        <table id="tutor-booking-rate-table" class="min-w-full divide-y divide-gray-200">
           <thead class="bg-gray-50">
             <tr>
               <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">従業員ID</th>
@@ -3464,6 +3465,7 @@ function renderTutorsPage() {
               <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">所属チーム</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">担当<br>セクション</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">${monthData?.history?.roster ? '月末の' : '現在の'}<br>アクティブ生徒数</th>
+              <th scope="col" class="px-4 py-3 text-center text-xs font-medium text-gray-500 whitespace-nowrap">レッスン<br>予約率</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">生徒数<br>上限</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">残り受入<br>可能数</th>
               <th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">助っ人<br>依頼</th>
@@ -3521,6 +3523,7 @@ function renderTutorsPage() {
   `;
   
   renderTutorNpsChart(npsTrend);
+  loadTutorBookingRates();
 
   // Load absence stats for current month (only for leaders and admins)
   if (currentUser && (currentUser.role === 'admin' || currentUser.role === 'leader')) {
@@ -3645,6 +3648,106 @@ async function changeTutorStatsMonth(delta) {
 function handleTeamFilterChange(team) {
   selectedTeam = team;
   renderTutorsPage();
+}
+
+const tutorBookingRateDetails = new WeakMap();
+const tutorBookingRateFormat = new Intl.NumberFormat('ja-JP', { style: 'percent', maximumFractionDigits: 1 });
+
+function renderTutorBookingRate(cell, { total, unreserved }, details) {
+  if (total === 0) {
+    cell.textContent = '対象なし';
+    return;
+  }
+  const booked = total - unreserved.length;
+  cell.innerHTML = `
+    <button type="button" data-tutor-read-action="booking-rate" aria-haspopup="dialog"
+            class="rounded px-2 py-1 text-blue-700 hover:bg-blue-50 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
+      <span class="block font-semibold tabular-nums">${tutorBookingRateFormat.format(booked / total)}</span>
+      <span class="block text-xs text-gray-600">${booked} / ${total}名</span>
+      <span class="sr-only">予約が2回未満の一覧を表示</span>
+    </button>`;
+  tutorBookingRateDetails.set(cell.firstElementChild, { ...details, unreserved });
+}
+
+async function loadTutorBookingRates() {
+  const table = document.getElementById('tutor-booking-rate-table');
+  if (!table || currentPage !== 'tutors') return;
+  const cells = [...table.querySelectorAll('[data-tutor-booking-id]')];
+  if (!cells.length) return;
+  const current = beginTutorMonthRead('booking-rate');
+  if (!current) return;
+  const year = selectedTutorYear, month = selectedTutorMonth;
+  const isCurrent = () => current() && document.getElementById('tutor-booking-rate-table') === table;
+
+  if (isPastTutorMonth(year, month)) {
+    const monthData = satisfactionLessonCompletionByMonth[`${year}/${month}`];
+    const history = monthData?.history;
+    const archivedTutors = new Map((history?.roster ?? []).map(tutor => [String(tutor.employee_id), tutor]));
+    for (const cell of cells) {
+      const id = cell.dataset.tutorBookingId;
+      const tutor = archivedTutors.get(id);
+      const booking = tutor && Object.hasOwn(history.byTutor, id) ? history.byTutor[id].booking : null;
+      if (booking) renderTutorBookingRate(cell, booking, { tutor, year, month, isCurrent });
+      else cell.textContent = monthData?.historyError ? '取得失敗' : '未保存';
+    }
+    return;
+  }
+
+  try {
+    const { data } = await axios.get(`${API_BASE}/api/lessons/stats/${year}/${month}`);
+    if (!isCurrent()) return;
+    if (!data.success || !Array.isArray(data.data)) throw new Error('予約データを取得できませんでした');
+    const bookings = new Map(data.data.map(row => {
+      const count = Number(row.lesson_count);
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error('予約回数が無効です');
+      return [row.student_id, count];
+    }));
+    const tutorsById = new Map(tutors.map(tutor => [String(tutor.employee_id), tutor]));
+
+    for (const cell of cells) {
+      const tutor = tutorsById.get(cell.dataset.tutorBookingId);
+      const assigned = tutor?.notion_name ? getSatisfactionActiveStudents(tutor) : [];
+      const unreserved = assigned.flatMap(student => {
+        const count = bookings.get(student.student_id) ?? 0;
+        return count < 2 ? [{ name: student.name || student.student_id, count }] : [];
+      });
+      renderTutorBookingRate(cell, { total: assigned.length, unreserved }, { tutor, year, month, isCurrent });
+    }
+  } catch {
+    if (!isCurrent()) return;
+    cells.forEach(cell => { cell.textContent = '取得失敗'; });
+  }
+}
+
+function showTutorBookingRateDetails(button) {
+  const details = tutorBookingRateDetails.get(button);
+  if (!details?.isCurrent()) return;
+  const { tutor, year, month, unreserved } = details;
+  const rows = [...unreserved].sort((a, b) => a.count - b.count || a.name.localeCompare(b.name, 'ja'));
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-labelledby', 'tutor-booking-rate-title');
+  dialog.className = 'w-11/12 max-w-lg rounded-lg bg-white p-0 text-gray-900 shadow-xl backdrop:bg-gray-900/50';
+  dialog.innerHTML = `
+    <div class="p-5">
+      <h2 id="tutor-booking-rate-title" class="text-lg font-bold">${studentDisplayText(tutor.tutor_name || tutor.notion_name)}</h2>
+      <p class="mt-1 text-sm text-gray-600">${year}年${month}月に予約が2回未満の生徒様（${rows.length}名）</p>
+      ${rows.length ? `<div class="mt-4 max-h-[50vh] overflow-y-auto">
+        <table class="w-full text-sm">
+          <thead class="sticky top-0 bg-gray-50">
+            <tr><th scope="col" class="px-3 py-2 text-left">生徒名</th><th scope="col" class="px-3 py-2 text-right">予約回数</th></tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200">
+            ${rows.map(row => `<tr><td class="px-3 py-2">${studentDisplayText(row.name)}</td><td class="px-3 py-2 text-right tabular-nums">${row.count}回</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </div>` : '<p class="mt-4 text-sm text-gray-600">予約が2回未満の生徒様はいません。</p>'}
+      <form method="dialog" class="mt-5 flex justify-end">
+        <button autofocus class="rounded border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">閉じる</button>
+      </form>
+    </div>`;
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.getElementById('content').append(dialog);
+  dialog.showModal();
 }
 
 function getTutorNpsTrend(monthlyNps) {
@@ -4065,7 +4168,7 @@ function renderTutorRows() {
   if (filteredTutors.length === 0) {
     return `
       <tr>
-        <td colspan="${showOverallMetrics ? 17 : 15}" class="px-4 py-8 text-center text-gray-500">
+        <td colspan="${showOverallMetrics ? 18 : 16}" class="px-4 py-8 text-center text-gray-500">
           <i class="fas fa-inbox text-4xl mb-2"></i>
           <p>アクティブなTutorが見つかりません</p>
         </td>
@@ -4328,6 +4431,7 @@ function renderTutorRows() {
           </select>
         </td>
         <td class="px-4 py-3 whitespace-nowrap text-sm text-center font-semibold text-blue-600">${activeStudentCount}名</td>
+        <td data-tutor-booking-id="${studentDisplayAttribute(tutor.employee_id)}" class="px-4 py-3 whitespace-nowrap text-center text-sm text-gray-600">読込中</td>
         <td class="px-4 py-3 whitespace-nowrap text-sm text-center">
           <input 
             type="number"

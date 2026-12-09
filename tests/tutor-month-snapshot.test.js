@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { buildTutorMonthSnapshot } from '../src/services/tutorMonthSnapshotService.js';
 import { readArchivedTutorMetrics } from '../src/services/tutorArchivedSheetService.js';
 import * as satisfactionService from '../src/services/tutorSatisfactionService.js';
+import { getBookingMonth } from '../src/services/bookingNotificationService.js';
 
 const tutor = (id, team = 'A') => ({
   employee_id: id, tutor_name: id, notion_name: id, team,
@@ -29,7 +30,9 @@ test('month-end snapshot stores worksheet values, weighted totals, assignments a
     T2: { '2026/11': { average: 8, count: 1 } }
   };
   const snapshot = buildTutorMonthSnapshot({
-    ...roster, students: roster.students.map(student => ({ ...student, name: 'Synthetic month-end name' })),
+    ...roster, students: roster.students.map(student => ({
+      ...student, name: 'Synthetic month-end name', reservation_count: student.student_id === 'S2' ? 2 : 1
+    })),
     satisfaction: records, completed: new Set(['S1', 'S2', 'S3', 'S4', 'S5', 'S6']),
     historyByMonth: { '2026/10': { archivedByName: { T1: { satisfactionValue: 92, lessonSatisfactionScore: 61 } } } },
     activity: { byEmployeeId: { T1: { helperAcceptedCount: 2 } }, rescheduleByName: {} },
@@ -50,6 +53,10 @@ test('month-end snapshot stores worksheet values, weighted totals, assignments a
   assert.equal(snapshot.statistics.teams.A.lessonCollectionRate, '50.00');
   assert.equal(snapshot.statistics.teams.B.sectionStudents.Pro, 1);
   assert.equal(snapshot.roster[0].student_capacity, 12);
+  assert.deepEqual(snapshot.byTutor.T1.booking, {
+    total: 2, unreserved: [{ name: 'Synthetic month-end name', count: 1 }]
+  });
+  assert.equal(snapshot.byTutor.T2.booking.total, 1);
   assert.equal(snapshot.activity.byEmployeeId.T1.helperAcceptedCount, 2);
   assert.ok(!JSON.stringify(snapshot).includes('student_id'));
 });
@@ -62,13 +69,18 @@ test('closing job uses completed reports without reservations and keeps the firs
   const calls = [];
   const capture = runInNewContext(source + '\ncaptureTutorMonthSnapshot', {
     ...satisfactionService,
+    getBookingMonth,
     Set,
     TUTOR_MONTHLY_SNAPSHOT_SCHEMA: 'CREATE SNAPSHOTS',
     process: { env: { GOOGLE_CACHE_SHEET_ID: 'synthetic' } },
     query: async (sql, params) => {
       calls.push(sql);
       if (sql.includes('SELECT 1')) return { rows: stored ? [{}] : [] };
-      if (sql.includes('json_agg')) return { rows: [roster] };
+      if (sql.includes('json_agg')) {
+        assert.match(sql, /lesson_date >= \$1::date AND lesson_date < \$2::date/);
+        assert.deepEqual(Array.from(params), ['2026-11-01', '2026-12-01']);
+        return { rows: [roster] };
+      }
       if (sql.startsWith('INSERT')) {
         assert.match(sql, /ON CONFLICT \(year_month\) DO NOTHING/);
         writes++;
