@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { query, getClient } from '../db/connection.js';
 import { fetchLessonsForMonth } from '../services/calendarService.js';
 import { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } from '../services/sheetsService.js';
+import { getBookingMonth } from '../services/bookingNotificationService.js';
 
 const app = new Hono();
 
@@ -243,8 +244,7 @@ app.get('/stats/:year/:month', async (c) => {
       }, 400);
     }
     
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0, 23, 59, 59);
+    const { startDate, endDate } = getBookingMonth(year, month, 0);
     
     const result = await query(
       `SELECT 
@@ -254,8 +254,8 @@ app.get('/stats/:year/:month', async (c) => {
         COUNT(l.id) as lesson_count
       FROM students s
       LEFT JOIN lessons l ON s.student_id = l.student_id 
-        AND l.lesson_date >= $1 
-        AND l.lesson_date <= $2
+        AND l.lesson_date >= $1::date
+        AND l.lesson_date < $2::date
       GROUP BY s.student_id, s.name, s.homeroom_tutor
       ORDER BY s.name ASC`,
       [startDate, endDate]

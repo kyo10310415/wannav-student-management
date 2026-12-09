@@ -19,7 +19,8 @@ async function fixture({ query = async () => ({ rows: [] }), calendar = async ()
   source = source.replace("import { Hono } from 'hono';", 'const Hono = deps.Hono;')
     .replace("import { query, getClient } from '../db/connection.js';", 'const { query, getClient } = deps;')
     .replace("import { fetchLessonsForMonth } from '../services/calendarService.js';", 'const fetchLessonsForMonth = deps.fetchLessonsForMonth;')
-    .replace("import { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } from '../services/sheetsService.js';", 'const { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } = deps;');
+    .replace("import { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } from '../services/sheetsService.js';", 'const { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } = deps;')
+    .replace("'../services/bookingNotificationService.js'", JSON.stringify(new URL('../src/services/bookingNotificationService.js', import.meta.url).href));
   const key = 'lessonPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   let app;
@@ -39,6 +40,14 @@ function syncData() {
     lesson('mismatch', 'fixture-mismatch', marker + '-other@example.test'), lesson('failed', 'fixture-failed', email)],
   mapping: ['fixture-valid', 'fixture-mismatch', 'fixture-failed'].map(student_id => ({ student_id, tutor_email: email, tutor_notion_name: marker })) };
 }
+
+test('reservation statistics use the full selected calendar month including the year boundary', async () => {
+  const f = await fixture();
+  const response = await f.app.request('/stats/2026/12');
+  assert.equal(response.status, 200);
+  assert.deepEqual(f.queries[0].params, ['2026-12-01', '2027-01-01']);
+  assert.match(f.queries[0].sql, /lesson_date >= \$1::date\s+AND l.lesson_date < \$2::date/);
+});
 
 test('read endpoints retain business data while upstream failures disclose only fixed messages', async () => {
   const paths = [['/', 'Failed to fetch lessons'], ['/month/2026/10', 'Failed to fetch monthly lessons'],

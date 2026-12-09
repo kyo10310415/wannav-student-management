@@ -5,6 +5,7 @@ import { fetchSatisfactionFromCache } from './cacheService.js';
 import { getCompletedStudentIdsForMonth } from './lessonCompletionService.js';
 import { fetchAllWanamiUsageCounts } from './sheetsService.js';
 import { getTutorMonthlyActivity } from './tutorMonthlyActivityService.js';
+import { getBookingMonth } from './bookingNotificationService.js';
 import {
   aggregateSatisfactionByTutorMonth, calculateSatisfactionMetricVariants,
   getActiveStudentsForTutor, getJstDateParts, getTutorSatisfactionMonthData, normalizeStudentId
@@ -53,6 +54,11 @@ export function buildTutorMonthSnapshot({ tutors, students, satisfaction, comple
     });
     const { lessonAdjusted: lesson, legacy: all } = variants;
     const activeStudents = getActiveStudentsForTutor(students, tutor);
+    const bookingStudents = tutor.notion_name ? activeStudents : [];
+    const unreserved = bookingStudents.flatMap(student => {
+      const count = student.reservation_count ?? 0;
+      return count < 2 ? [{ name: student.name || student.student_id, count }] : [];
+    });
     roster.push({
       employee_id: tutor.employee_id,
       tutor_name: tutor.tutor_name,
@@ -117,6 +123,7 @@ export function buildTutorMonthSnapshot({ tutors, students, satisfaction, comple
       lessonSatisfactionScore: lesson.satisfactionScore,
       allCollectionRate: all.collectionRate,
       allSatisfactionScore: all.satisfactionScore,
+      booking: { total: bookingStudents.length, unreserved },
       progress: summarizeProgress(activeStudents, now),
       wanamiUsage: usage === null ? null : activeStudents.reduce((sum, student) =>
         sum + (Object.hasOwn(usage, student.student_id) ? usage[student.student_id] : 0), 0)
@@ -172,16 +179,25 @@ export async function captureTutorMonthSnapshot(now = new Date()) {
   if (existing.rows.length) return false;
 
   const cacheId = process.env.GOOGLE_CACHE_SHEET_ID || process.env.GOOGLE_SHEET_ID;
+  const { startDate, endDate } = getBookingMonth(year, month, 0);
   const [{ rows: [roster] }, satisfactionRaw, lessons, activity, usage] = await Promise.all([
-    query(`SELECT
+    query(`WITH reservation_counts AS (
+      SELECT student_id, COUNT(*)::int AS reservation_count
+      FROM lessons
+      WHERE lesson_date >= $1::date AND lesson_date < $2::date
+      GROUP BY student_id
+    )
+    SELECT
       (SELECT COALESCE(json_agg(t), '[]') FROM (
         SELECT employee_id, tutor_name, notion_name, team, responsible_section, student_capacity
         FROM tutors WHERE status = 'アクティブ' AND LOWER(job_type) LIKE '%tutor%' ORDER BY name ASC
       ) t) AS tutors,
       (SELECT COALESCE(json_agg(s), '[]') FROM (
-        SELECT student_id, name, homeroom_tutor, status, contract_plan,
-          lesson_start_date, lesson_progress, suspension_months FROM students
-      ) s) AS students`),
+        SELECT s.student_id, s.name, s.homeroom_tutor, s.status, s.contract_plan,
+          s.lesson_start_date, s.lesson_progress, s.suspension_months,
+          COALESCE(r.reservation_count, 0) AS reservation_count
+        FROM students s LEFT JOIN reservation_counts r ON r.student_id = s.student_id
+      ) s) AS students`, [startDate, endDate]),
     fetchSatisfactionFromCache(cacheId),
     getCompletedStudentIdsForMonth(key, { includeUnscheduledReports: true }),
     getTutorMonthlyActivity(year, month),

@@ -31,6 +31,9 @@ function handleTutorReadClick(event) {
       return;
     case 'quality':
       if (button.dataset.tutorId) return showTutorMinutesQualityModal(button.dataset.tutorId);
+      return;
+    case 'booking-rate':
+      return showTutorBookingRateDetails(button);
   }
 }
 function handleTutorTeamChange(event) {
