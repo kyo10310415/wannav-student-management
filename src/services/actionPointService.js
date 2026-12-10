@@ -4,6 +4,7 @@ import { fetchStudentBroadcastInfo, getSheets } from './sheetsService.js';
 import { ACTION_RULES, actionMonth, actionPeriods, summarizeActionPoints } from './actionPointRules.js';
 import { readLearningActivity, readActionConversation, evaluateActionConversation, readSocialActivity } from './actionPointSources.js';
 import { ensureActionPointSchema } from './actionPointSchema.js';
+import { ensureAutoLessonReportSchema } from './autoLessonReportSchema.js';
 import { fetchGroupLessonAttendance, normalizeAttendanceStudentId } from './groupLessonAttendanceService.js';
 
 const normalize = value => String(value || '').trim().toUpperCase();
@@ -15,6 +16,7 @@ let job = { running: false, result: null };
 export function createActionPointService(deps = {}) {
   const db = deps.query || query;
   const ensureSchema = deps.ensureSchema || (deps.query ? async () => {} : ensureActionPointSchema);
+  const ensureLessonReportSchema = deps.ensureLessonReportSchema || (deps.query ? async () => {} : ensureAutoLessonReportSchema);
   const learning = deps.learning || readLearningActivity;
   const conversation = deps.conversation || readActionConversation;
   const grade = deps.grade || evaluateActionConversation;
@@ -49,16 +51,25 @@ export function createActionPointService(deps = {}) {
     // Rolling chat/video windows are only meaningful for the current month.
     if (yearMonth && yearMonth !== p.month) throw new Error('Only the current month can be recalculated');
     await ensureSchema();
+    await ensureLessonReportSchema();
     const students = (await db("SELECT student_id, homeroom_tutor, lesson_start_date, x_account_id, youtube_channel_id FROM students WHERE status = 'アクティブ' AND ($1::text IS NULL OR student_id=$1) ORDER BY student_id", [onlyStudent])).rows;
     const progress = stage => deps.onProgress?.({ total: students.length, processed: updated + errors, stage });
     let updated = 0, errors = 0;
     progress('基礎データ取得');
+    const [year, month] = p.month.split('-').map(Number);
+    const monthIndex = month - 1;
+    const missionStart = new Date(Date.UTC(year, monthIndex - 3, 1)).toISOString().slice(0, 10);
+    const nextMonthStart = new Date(Date.UTC(year, monthIndex + 1, 1)).toISOString().slice(0, 10);
+    const missionPeriod = `${missionStart.slice(0, 7)}〜${p.previous}`;
     const reports = (await db(`SELECT student_id,
-      COUNT(*) FILTER (WHERE lesson_date >= $2 AND lesson_result = '無断キャンセル')::int AS absence,
-      COUNT(*) FILTER (WHERE lesson_date >= $2 AND lesson_result = '生徒様都合でリスケ')::int AS reschedule,
-      COUNT(*) FILTER (WHERE lesson_date < $2 AND lesson_result = '実施済み')::int AS completed
-      FROM lesson_reports WHERE lesson_date >= $1 AND lesson_date < $3 GROUP BY student_id`,
-    [`${p.previous}-01`, `${p.month}-01`, new Date(Date.UTC(Number(p.month.slice(0, 4)), Number(p.month.slice(5)), 1)).toISOString().slice(0, 10)])).rows;
+      COUNT(*) FILTER (WHERE lesson_date >= $3 AND lesson_result = '無断キャンセル')::int AS absence,
+      COUNT(*) FILTER (WHERE lesson_date >= $3 AND lesson_result = '生徒様都合でリスケ')::int AS reschedule,
+      COUNT(*) FILTER (WHERE lesson_date >= $2 AND lesson_date < $3 AND lesson_result = '実施済み')::int AS completed,
+      COUNT(*) FILTER (WHERE lesson_date < $3 AND mission_submission = '提出済み')::int AS mission_submitted,
+      COUNT(*) FILTER (WHERE lesson_date < $3 AND mission_submission = '未提出')::int AS mission_unsubmitted,
+      BOOL_OR(lesson_date < $3 AND mission_submission = 'ミッションなし') AS mission_not_applicable
+      FROM lesson_reports WHERE lesson_date >= $1 AND lesson_date < $4 GROUP BY student_id`,
+    [missionStart, `${p.previous}-01`, `${p.month}-01`, nextMonthStart])).rows;
     const reservations = (await db(`SELECT student_id, COUNT(*)::int AS count FROM lessons
       WHERE TO_CHAR(lesson_date, 'YYYY-MM') = $1 GROUP BY student_id`, [p.month])).rows;
     const snapshots = (await db('SELECT student_id, tutor_name FROM action_point_tutor_snapshots WHERE year_month = $1', [p.previous])).rows;
@@ -116,7 +127,17 @@ export function createActionPointService(deps = {}) {
           const at = viewMap.get(id).last_watched_at;
           set('video', !at || new Date(at) < p.fourteen, at ? `最終視聴 ${new Date(at).toISOString()}` : 'アカウントあり・視聴履歴なし', student.lesson_start_date && new Date(student.lesson_start_date) > p.fourteen ? 'exempt' : 'evaluated');
         }
-        set('mission', false, '課題・完了実績の連携待ち', 'unknown');
+        const submitted = Number(report.mission_submitted ?? 0);
+        const unsubmitted = Number(report.mission_unsubmitted ?? 0);
+        const missionCount = submitted + unsubmitted;
+        if (missionCount > 0) {
+          const percent = (submitted / missionCount * 100).toFixed(1);
+          set('mission', submitted <= unsubmitted, `${missionPeriod} ${percent}%（提出済み ${submitted}件／対象 ${missionCount}件）`);
+        } else if (report.mission_not_applicable) {
+          set('mission', false, `${missionPeriod}に集計対象のミッションなし`, 'exempt');
+        } else {
+          set('mission', false, `${missionPeriod}のミッション提出状況が未入力`, 'unknown');
+        }
         const fresh = prior?.external_evaluated_at && new Date(now) - new Date(prior.external_evaluated_at) < 86400000;
         if (fresh) {
           // Daily external reads and AI calls are reused across manual updates.
