@@ -133,6 +133,7 @@ test('schema setup is shared and existing schemas skip DDL; no unrelated migrati
   const ensure = createAutoLessonReportSchemaInitializer(async sql => { statements.push(sql); return { rows: [{ ready: false }] }; });
   await Promise.all([ensure(), ensure()]); await ensure(); assert.equal(statements.length, 2);
   assert.match(statements[1], /report_origin TEXT NOT NULL DEFAULT 'manual'/);
+  assert.match(statements[1], /mission_submission TEXT[\s\S]*CHECK \(mission_submission IN \('提出済み', '未提出', 'ミッションなし'\)\)/);
   assert.doesNotMatch(statements[1], /\b(?:DROP|DELETE|TRUNCATE|migration_history)\b/i);
   let reads = 0; const ready = createAutoLessonReportSchemaInitializer(async () => { reads++; return { rows: [{ ready: true }] }; });
   await ready(); await ready(); assert.equal(reads, 1);

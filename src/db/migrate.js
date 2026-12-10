@@ -1,5 +1,6 @@
 import { getPool } from './connection.js';
 import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from './tutor-monthly-snapshot-schema.js';
+import { LESSON_REPORT_MISSION_SCHEMA } from './lesson-report-mission-schema.js';
 
 const migrations = [
   {
@@ -1857,6 +1858,12 @@ const migrations = [
       );
     `,
     down: 'DROP TABLE IF EXISTS tutor_booking_notifications;'
+  },
+  {
+    version: 66,
+    name: 'lesson_report_mission_submission',
+    up: LESSON_REPORT_MISSION_SCHEMA,
+    down: 'ALTER TABLE lesson_reports DROP COLUMN IF EXISTS mission_submission;'
   }
 ];
 

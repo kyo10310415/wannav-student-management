@@ -13915,6 +13915,16 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
             </select>
           </div>
           
+          <div>
+            <label for="missionSubmission" class="block text-sm font-semibold text-gray-700 mb-2">ミッション提出</label>
+            <select id="missionSubmission" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent">
+              <option value="">未選択</option>
+              <option value="提出済み">提出済み</option>
+              <option value="未提出">未提出</option>
+              <option value="ミッションなし">ミッションなし</option>
+            </select>
+          </div>
+
           <!-- レッスン番号 -->
           <div>
             <label class="block text-sm font-semibold text-gray-700 mb-2">
@@ -13977,6 +13987,7 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
   // Load existing data if available
   if (existingReport) {
     document.getElementById('lessonResult').value = existingReport.lesson_result || '';
+    document.getElementById('missionSubmission').value = existingReport.mission_submission ?? '';
     document.getElementById('lessonNumber').value = existingReport.lesson_number || '';
     
     if (existingReport.lesson_number === 'PROプラン') {
@@ -14022,6 +14033,7 @@ function closeLessonReportModal() {
 async function submitLessonReport(studentId, lessonDate, tutorName) {
   try {
     const lessonResult = document.getElementById('lessonResult').value;
+    const missionSubmission = document.getElementById('missionSubmission').value;
     const lessonNumber = document.getElementById('lessonNumber').value;
     const proCurriculum = document.getElementById('proCurriculum').value;
     const proTextNumber = document.getElementById('proTextNumber').value;
@@ -14042,6 +14054,7 @@ async function submitLessonReport(studentId, lessonDate, tutorName) {
       student_id: studentId,
       lesson_date: lessonDate,
       lesson_result: lessonResult,
+      mission_submission: missionSubmission || null,
       lesson_number: lessonNumber,
       pro_curriculum: proCurriculum || null,
       pro_text_number: proTextNumber || null,
@@ -14385,6 +14398,7 @@ function renderLessonReportsTable(data) {
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">生徒名</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">担当Tutor</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">レッスン結果</th>
+            <th scope="col" class="px-4 py-3 text-left text-xs font-medium text-gray-500 whitespace-nowrap">ミッション提出</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">レッスン番号</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">PROプラン</th>
             <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">報告者</th>
@@ -14445,6 +14459,7 @@ function renderLessonReportRow(report) {
           ${escapeHtml(report.lesson_result)}${report.report_origin === 'auto' ? ' <span class="text-xs">（自動報告）</span>' : ''}
         </span>
       </td>
+      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-700">${escapeHtml(report.mission_submission ?? '—')}</td>
       <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${escapeHtml(report.lesson_number)}</td>
       <td class="px-4 py-3 text-sm text-gray-600">${proInfo}</td>
       <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600">${escapeHtml(report.reported_by || '-')}</td>

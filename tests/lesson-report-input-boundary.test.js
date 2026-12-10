@@ -73,6 +73,24 @@ test('broken streams and invalid JSON/object shapes fail privately without busin
   assert.equal(f.state.queries.length,0);
 });
 
+test('mission submission accepts the three statuses and distinguishes clearing from omitting', async () => {
+  const f = await fixture();
+  for (const mission_submission of ['提出済み', '未提出', 'ミッションなし', null, undefined]) {
+    const response = await f.app.request(post(JSON.stringify({ ...report, mission_submission })));
+    assert.equal(response.status, 200);
+    const write = f.state.queries.at(-2);
+    assert.match(write.sql, /CASE WHEN \$10::boolean THEN EXCLUDED\.mission_submission ELSE lesson_reports\.mission_submission END/);
+    assert.deepEqual(write.params.slice(8), [mission_submission ?? null, mission_submission !== undefined]);
+  }
+  f.state.queries.length = 0;
+  for (const mission_submission of ['', '対象外', 1, ['提出済み']]) {
+    const response = await f.app.request(post(JSON.stringify({ ...report, mission_submission })));
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, '無効なミッション提出状況です');
+  }
+  assert.equal(f.state.queries.length, 0);
+});
+
 test('read references retain shared crew access but reject invalid calendar dates and identifiers before SQL',async()=>{
   const f=await fixture();
   for(const path of ['/by-date/2026-02-30','/by-date/2026-13-01','/OWN/2026-02-29','/OWN/not-date','/%20/2026-10-29','/'+('x'.repeat(256))+'/2026-10-29']) {

@@ -7,6 +7,7 @@ import {
 } from '../services/lessonReferenceService.js';
 
 const app = new Hono();
+const missionSubmissionOptions = new Set(['提出済み', '未提出', 'ミッションなし']);
 
 function validReportDate(value) {
   if (typeof value !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) || value.startsWith('0000')) return false;
@@ -36,6 +37,7 @@ app.post('/', async (c) => {
       lesson_number,
       pro_curriculum,
       pro_text_number,
+      mission_submission,
       tutor_name: suppliedTutorName
     } = body;
     const reporter = c.get('authenticatedUser');
@@ -58,6 +60,10 @@ app.post('/', async (c) => {
         error: '無効なレッスン結果です'
       }, 400);
     }
+    const hasMissionSubmission = mission_submission !== undefined;
+    if (hasMissionSubmission && mission_submission !== null && !missionSubmissionOptions.has(mission_submission)) {
+      return c.json({ success: false, error: '無効なミッション提出状況です' }, 400);
+    }
 
     // PROプランの場合、カリキュラムとテキスト番号が必要
     if (lesson_number === 'PROプラン') {
@@ -73,8 +79,8 @@ app.post('/', async (c) => {
     // UPSERT（存在すれば更新、なければ挿入）
     const result = await query(
       `INSERT INTO lesson_reports 
-        (student_id, lesson_date, lesson_result, lesson_number, pro_curriculum, pro_text_number, reported_by, tutor_name, reported_at, updated_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        (student_id, lesson_date, lesson_result, lesson_number, pro_curriculum, pro_text_number, reported_by, tutor_name, mission_submission, reported_at, updated_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
       ON CONFLICT (student_id, lesson_date) 
       DO UPDATE SET
         lesson_result = EXCLUDED.lesson_result,
@@ -83,6 +89,7 @@ app.post('/', async (c) => {
         pro_text_number = EXCLUDED.pro_text_number,
         reported_by = EXCLUDED.reported_by,
         tutor_name = EXCLUDED.tutor_name,
+        mission_submission = CASE WHEN $10::boolean THEN EXCLUDED.mission_submission ELSE lesson_reports.mission_submission END,
         report_origin = 'manual',
         updated_at = CURRENT_TIMESTAMP
       RETURNING *`,
@@ -94,7 +101,9 @@ app.post('/', async (c) => {
         pro_curriculum || null,
         pro_text_number || null,
         reported_by || 'unknown',
-        tutor_name || null
+        tutor_name || null,
+        mission_submission ?? null,
+        hasMissionSubmission
       ]
     );
 
