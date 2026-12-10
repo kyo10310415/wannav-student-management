@@ -57,8 +57,37 @@ test('latest satisfaction, unit points, monthly execution / 2, tutor change and 
   assert.equal(get('chat_frequency').status, 'unknown'); assert.equal(get('x').status, 'unknown');
   assert.equal(result.items.every(i => i.point === null || i.point === 0 || i.point === 1), true);
   const periods = f.sqlCalls.find(c => c.sql.includes('FROM lesson_reports')).params;
-  assert.deepEqual(periods, ['2026-10-01', '2026-11-01', '2026-12-01']);
+  assert.deepEqual(periods, ['2026-08-01', '2026-10-01', '2026-11-01', '2026-12-01']);
   assert.match(f.writes[0].sql, /WITH saved AS/); assert.match(f.writes[0].sql, /INSERT INTO red_list/);
+});
+test('mission submission uses the previous three full months and adds a point at 50% or below', async () => {
+  const cases = [
+    [2, 1, true, 'evaluated', 0, ' 66.7%（提出済み 2件／対象 3件）'],
+    [1, 1, false, 'evaluated', 1, ' 50.0%（提出済み 1件／対象 2件）'],
+    [1, 2, false, 'evaluated', 1, ' 33.3%（提出済み 1件／対象 3件）'],
+    [3, 0, false, 'evaluated', 0, ' 100.0%（提出済み 3件／対象 3件）'],
+    [0, 2, false, 'evaluated', 1, ' 0.0%（提出済み 0件／対象 2件）'],
+    [0, 0, true, 'exempt', null, 'に集計対象のミッションなし'],
+    [0, 0, false, 'unknown', null, 'のミッション提出状況が未入力']
+  ];
+  const students = cases.map((_, i) => ({ ...student, student_id: `S${i + 1}` }));
+  const reports = cases.map(([submitted, unsubmitted, notApplicable], i) => ({
+    student_id: students[i].student_id, absence: 0, reschedule: 0, completed: 2,
+    mission_submitted: submitted, mission_unsubmitted: unsubmitted, mission_not_applicable: notApplicable
+  }));
+  const f = fixture({ students, reports });
+  const monthBoundary = new Date('2026-12-31T15:00:00Z');
+  assert.deepEqual(await f.service.updateAll(null, monthBoundary), { updated: cases.length, errors: 0 });
+  const { sql, params } = f.sqlCalls.find(call => call.sql.includes('FROM lesson_reports'));
+  assert.deepEqual(params, ['2026-10-01', '2026-12-01', '2027-01-01', '2027-02-01']);
+  assert.match(sql, /lesson_date < \$3 AND mission_submission = '提出済み'\)::int AS mission_submitted/);
+  assert.match(sql, /lesson_date < \$3 AND mission_submission = '未提出'\)::int AS mission_unsubmitted/);
+  assert.match(sql, /WHERE lesson_date >= \$1 AND lesson_date < \$4/);
+  for (const [i, [, , , status, point, reason]] of cases.entries()) {
+    const metric = f.writes[i].params[9].items.find(entry => entry.key === 'mission');
+    assert.deepEqual({ label: metric.label, status: metric.status, point: metric.point, reason: metric.reason },
+      { label: 'ミッション提出率', status, point, reason: `2026-10〜2026-12${reason}` });
+  }
 });
 test('absent snapshot is unknown; initial assignment and unchanged Tutor never add points', async () => {
   for (const [snapshots, expected] of [[[], null], [[{ student_id: 'S1', tutor_name: null }], 0], [[{ student_id: 'S1', tutor_name: 'B' }], 0]]) {
