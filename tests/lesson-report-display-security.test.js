@@ -17,11 +17,11 @@ test('lesson report rows render stored values as text while preserving PRO layou
   const context = vm.createContext({escapeHtml, Date});
   vm.runInContext(functionSource('renderLessonReportRow'), context);
   const marker = '<b data-synthetic="stored">value</b>';
-  const report = Object.fromEntries(['lesson_date','student_id','student_name','tutor_name','lesson_result','lesson_number','reported_by','pro_curriculum','pro_text_number'].map(key => [key, marker]));
+  const report = Object.fromEntries(['lesson_date','student_id','student_name','tutor_name','lesson_result','lesson_number','reported_by','pro_curriculum','pro_text_number','mission_submission'].map(key => [key, marker]));
   report.reported_at = '2026-10-28T00:00:00Z';
   const html = context.renderLessonReportRow(report);
   assert.ok(!html.includes(marker));
-  assert.equal(html.split(escapeHtml(marker)).length - 1, 7);
+  assert.equal(html.split(escapeHtml(marker)).length - 1, 8);
   report.lesson_number = 'PROプラン';
   const pro = context.renderLessonReportRow(report);
   assert.ok(pro.includes(escapeHtml(marker) + '<br><span class="text-xs">テキスト' + escapeHtml(marker)));
