@@ -5,12 +5,13 @@ import { inspect } from 'node:util';
 import { Hono } from 'hono';
 import { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER } from '../src/services/handoverExportService.js';
 import { getNewAssignmentMonthWindow, isValidNewAssignmentMonth } from '../src/services/handoverMonthService.js';
+import { STUDENT_LESSON_PROGRESS_JOIN } from '../src/services/lessonReportService.js';
 const marker = 'SYNTHETIC_HANDOVER_PRIVATE';
 const rawError = () => Object.assign(new Error(marker), { config: { url: marker, headers: { Authorization: marker } }, detail: marker });
 let sequence = 0;
 async function fixture(overrides = {}) {
   const logs = [], queries = [], googleCalls = [];
-  const deps = { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, loadProAssignments: Object.assign(async () => ({ success: true, data: [] }), { clear() {} }),
+  const deps = { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments: Object.assign(async () => ({ success: true, data: [] }), { clear() {} }),
     query: async (...args) => { queries.push(args); return { rows: [], rowCount: 0 }; },
     process: { env: { GOOGLE_CREDENTIALS_JSON: '{}', HANDOVER_EXPORT_SHEET_ID: marker } },
     google: { auth: { GoogleAuth: class { constructor(options) { googleCalls.push(['auth', options]); } async getClient() { return 'synthetic-auth'; } } },
@@ -24,7 +25,7 @@ async function fixture(overrides = {}) {
   const key = 'handoverPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   try {
-    const prefix = `const { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, query, google, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, loadProAssignments, process, console } = globalThis[${JSON.stringify(key)}];\n`;
+    const prefix = `const { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, query, google, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments, process, console } = globalThis[${JSON.stringify(key)}];\n`;
     const app = (await import(`data:text/javascript;base64,${Buffer.from(prefix + source).toString('base64')}`)).default;
     return { app, logs, queries, googleCalls };
   } finally { delete globalThis[key]; }

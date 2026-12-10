@@ -1,53 +1,29 @@
 import { query } from '../db/connection.js';
 
+const LESSON_REPORT_STATS = `
+  MAX(CASE WHEN lesson_result = '実施済み' AND pg_input_is_valid(lesson_number, 'integer')
+    THEN lesson_number::integer ELSE 0 END) AS max_lesson_number,
+  MAX(CASE WHEN lesson_result = '実施済み'
+    AND (lesson_number = 'PROプラン' OR lesson_number ~ '^Pro_.+_[0-9]+(_[B-E])?$')
+    THEN 1 ELSE 0 END) AS has_pro_plan,
+  COUNT(*) FILTER (WHERE lesson_result = '無断キャンセル')::int AS absence_count,
+  COUNT(*) FILTER (WHERE lesson_result = '実施済み')::int AS completed_count,
+  COUNT(*) AS total_reports`;
+
+export const STUDENT_LESSON_PROGRESS_JOIN = `LEFT JOIN LATERAL (
+  SELECT CASE WHEN stats.has_pro_plan = 1 THEN 'Proプラン'
+    WHEN stats.max_lesson_number > 0 THEN stats.max_lesson_number::text
+    ELSE s.lesson_progress::text END AS lesson_progress, stats.absence_count
+  FROM (SELECT ${LESSON_REPORT_STATS} FROM lesson_reports WHERE student_id = s.student_id) stats
+) current_progress ON TRUE`;
+
 /**
  * 生徒ごとのレッスン進捗と欠席回数を計算
  * @returns {Promise<Object>} student_idをキーとした統計情報
  */
 export async function calculateStudentLessonStats() {
   try {
-    const result = await query(`
-      SELECT 
-        student_id,
-        -- 実施済みレッスンの最大番号（PROプラン除く）
-        MAX(
-          CASE 
-            WHEN lesson_result = '実施済み' 
-              AND lesson_number != 'PROプラン' 
-            THEN CAST(lesson_number AS INTEGER)
-            ELSE 0
-          END
-        ) as max_lesson_number,
-        -- PROプランの有無チェック
-        MAX(
-          CASE 
-            WHEN lesson_result = '実施済み' 
-              AND lesson_number = 'PROプラン'
-            THEN 1
-            ELSE 0
-          END
-        ) as has_pro_plan,
-        -- 欠席回数（無断キャンセルのみ）
-        SUM(
-          CASE 
-            WHEN lesson_result = '無断キャンセル'
-            THEN 1
-            ELSE 0
-          END
-        ) as absence_count,
-        -- 実施済みレッスン数
-        SUM(
-          CASE 
-            WHEN lesson_result = '実施済み'
-            THEN 1
-            ELSE 0
-          END
-        ) as completed_count,
-        -- 総レッスン報告数
-        COUNT(*) as total_reports
-      FROM lesson_reports
-      GROUP BY student_id
-    `);
+    const result = await query(`SELECT student_id, ${LESSON_REPORT_STATS} FROM lesson_reports GROUP BY student_id`);
 
     // student_idをキーとしたマップに変換
     const statsMap = {};
@@ -85,44 +61,8 @@ export async function calculateStudentLessonStats() {
  */
 export async function getStudentLessonStats(studentId) {
   try {
-    const result = await query(`
-      SELECT 
-        student_id,
-        MAX(
-          CASE 
-            WHEN lesson_result = '実施済み' 
-              AND lesson_number != 'PROプラン' 
-            THEN CAST(lesson_number AS INTEGER)
-            ELSE 0
-          END
-        ) as max_lesson_number,
-        MAX(
-          CASE 
-            WHEN lesson_result = '実施済み' 
-              AND lesson_number = 'PROプラン'
-            THEN 1
-            ELSE 0
-          END
-        ) as has_pro_plan,
-        SUM(
-          CASE 
-            WHEN lesson_result = '無断キャンセル'
-            THEN 1
-            ELSE 0
-          END
-        ) as absence_count,
-        SUM(
-          CASE 
-            WHEN lesson_result = '実施済み'
-            THEN 1
-            ELSE 0
-          END
-        ) as completed_count,
-        COUNT(*) as total_reports
-      FROM lesson_reports
-      WHERE student_id = $1
-      GROUP BY student_id
-    `, [studentId]);
+    const result = await query(`SELECT student_id, ${LESSON_REPORT_STATS} FROM lesson_reports
+      WHERE student_id = $1 GROUP BY student_id`, [studentId]);
 
     if (result.rows.length === 0) {
       return {

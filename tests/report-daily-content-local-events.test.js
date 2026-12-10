@@ -38,7 +38,9 @@ test('mission submission restores the saved option and sends a new value or empt
  f.c.lessonReportStatus[reportId] = { lesson_result: '実施済み', lesson_number: '1', mission_submission: '提出済み' };
  f.c.API_BASE = '';
  f.c.showNotification = () => {};
- f.c.renderTodayLessonsPage = async () => {};
+ f.c.students = [{ student_id: 'SYNTHETIC' }];
+ f.c.axios.get = async () => ({ data: { success: true, data: { student_id: 'SYNTHETIC', lesson_progress: '1', absence_count: 0 } } });
+ f.c.renderApp = async () => {};
  f.c.axios.post = async (url, body) => {
   f.requests.push({ url, body });
   return { data: { success: true, data: body } };
@@ -55,6 +57,30 @@ test('mission submission restores the saved option and sends a new value or empt
   show();
   assert.equal(f.elements.missionSubmission.value, value);
  }
+});
+test('saving a lesson refreshes only its student progress before rendering the current page', async () => {
+ const f = fixture();
+ f.install('const studentProgressReads =', 'let reportFilters');
+ f.c.API_BASE = '';
+ f.c.students = [{ student_id: 'S/1', lesson_progress: '2', absence_count: 0, name: 'Synthetic' }, { student_id: 'S2', lesson_progress: '6' }];
+ f.c.showNotification = (...args) => f.calls.push(['notice', ...args]);
+ f.elements.lessonResult.value = '実施済み';
+ f.elements.lessonNumber.value = '3';
+ f.c.axios.post = async () => { f.calls.push(['save']); return { data: { success: true, data: {} } }; };
+ f.c.axios.get = async url => {
+  f.calls.push(['read', url]);
+  f.c.currentPage = 'students';
+  return { data: { success: true, data: { student_id: 'S/1', lesson_progress: '3', absence_count: 1 } } };
+ };
+ f.c.renderApp = async () => f.calls.push(['render', f.c.currentPage, f.c.students[0].lesson_progress]);
+ await f.c.submitLessonReport('S/1', '2026-10-28', 'Synthetic');
+ assert.deepEqual(f.calls.filter(call => ['save', 'read', 'render'].includes(call[0])), [['save'], ['read', '/api/students/S%2F1'], ['render', 'students', '3']]);
+ assert.deepEqual(f.c.students, [{ student_id: 'S/1', lesson_progress: '3', absence_count: 1, name: 'Synthetic' }, { student_id: 'S2', lesson_progress: '6' }]);
+
+ f.c.axios.get = async () => { throw Error('Synthetic read failure'); };
+ await f.c.submitLessonReport('S/1', '2026-10-28', 'Synthetic');
+ assert.ok(f.calls.some(call => call[0] === 'notice' && call[2] === 'warning'));
+ assert.equal(f.c.students[0].lesson_progress, '3');
 });
 test('daily history allows managers and only crew rows matching the existing displayed owner mapping',()=>{
  const f=fixture();f.c.currentPage='daily-reports';const open=id=>f.c.handleDailyHistoryClick({target:f.node('button[data-daily-history-action]',{dailyHistoryAction:'open',dailyTutorId:String(id),dailyTutorName:'Synthetic'})});

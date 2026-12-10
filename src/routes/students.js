@@ -5,7 +5,7 @@ import { fetchStudentsFromCache, fetchProgressFromCache, getCacheSyncTime, getSp
 import { fetchWanamiUsageCount, fetchWanamiUsageHistory, fetchAllWanamiUsageCounts, fetchSuspensionMonthsMap, fetchStudentTextTypeMap } from '../services/sheetsService.js';
 import { normalizeStudentTextTypeStudentId } from '../services/studentTextTypeService.js';
 import { fetchLessonStartDates, calculateContinuedMonths } from '../services/externalDbService.js';
-import { calculateStudentLessonStats } from '../services/lessonReportService.js';
+import { calculateStudentLessonStats, STUDENT_LESSON_PROGRESS_JOIN } from '../services/lessonReportService.js';
 
 const app = new Hono();
 
@@ -368,7 +368,8 @@ app.get('/tutor/:tutorName', async (c) => {
     const tutorName = c.req.param('tutorName');
     
     const result = await query(
-      'SELECT * FROM students WHERE homeroom_tutor = $1 ORDER BY name ASC',
+      `SELECT s.*, current_progress.lesson_progress, current_progress.absence_count
+       FROM students s ${STUDENT_LESSON_PROGRESS_JOIN} WHERE s.homeroom_tutor = $1 ORDER BY s.name ASC`,
       [tutorName]
     );
     
@@ -429,7 +430,8 @@ app.get('/:id', async (c) => {
     const studentId = c.req.param('id');
     
     const result = await query(
-      'SELECT * FROM students WHERE student_id = $1',
+      `SELECT s.*, current_progress.lesson_progress, current_progress.absence_count
+       FROM students s ${STUDENT_LESSON_PROGRESS_JOIN} WHERE s.student_id = $1`,
       [studentId]
     );
     

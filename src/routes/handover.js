@@ -4,6 +4,7 @@ import { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADE
 import { query } from '../db/connection.js';
 import { google } from 'googleapis';
 import { getNewAssignmentMonthWindow, isValidNewAssignmentMonth } from '../services/handoverMonthService.js';
+import { STUDENT_LESSON_PROGRESS_JOIN } from '../services/lessonReportService.js';
 
 const app = new Hono();
 app.get('/pro-assignments', async c => {
@@ -50,7 +51,7 @@ app.get('/students', async (c) => {
         s.id,
         s.student_id,
         s.name,
-        s.lesson_progress,
+        current_progress.lesson_progress,
         s.contract_plan,
         s.homeroom_tutor,
         s.notion_url,
@@ -63,6 +64,7 @@ app.get('/students', async (c) => {
         ha.assigned_at,
         ha.reset_at
       FROM students s
+      ${STUDENT_LESSON_PROGRESS_JOIN}
       LEFT JOIN handover_assignments ha ON ha.student_id = s.student_id
       WHERE
         s.status = 'アクティブ'
@@ -201,9 +203,11 @@ app.get('/tutor-sidebar', async (c) => {
              OR (lesson_progress ~ '^[0-9]+$' AND lesson_progress::int <= 9)
            )
           THEN 1 ELSE 0 END) AS section_c
-      FROM students
-      WHERE status = 'アクティブ'
-        AND contract_plan NOT IN ('永久会員', '在籍プラン')
+      FROM (
+        SELECT s.homeroom_tutor, s.contract_plan, current_progress.lesson_progress
+        FROM students s ${STUDENT_LESSON_PROGRESS_JOIN}
+        WHERE s.status = 'アクティブ' AND s.contract_plan NOT IN ('永久会員', '在籍プラン')
+      ) active_students
       GROUP BY homeroom_tutor
     `);
     // sectionCountMap: notion_name → { Pro, A, B, C }
@@ -315,7 +319,7 @@ app.get('/new-assignments', async (c) => {
         s.id,
         s.student_id,
         s.name,
-        s.lesson_progress,
+        current_progress.lesson_progress,
         s.contract_plan,
         s.text_type,
         s.homeroom_tutor,
@@ -328,6 +332,7 @@ app.get('/new-assignments', async (c) => {
         ha.assigned_at,
         ha.reset_at
       FROM students s
+      ${STUDENT_LESSON_PROGRESS_JOIN}
       LEFT JOIN handover_assignments ha ON ha.student_id = s.student_id
       WHERE
         s.status = 'レッスン準備中'
