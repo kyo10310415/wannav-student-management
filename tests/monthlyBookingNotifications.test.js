@@ -30,6 +30,7 @@ function fixture(recipients, options = {}) {
 
   async function db(sql, args) {
     if (sql.includes('WITH reservation_counts')) {
+      assert.match(sql, /NOT IN \([^)]*'在籍プラン'/);
       selectedBounds.push(args);
       return { rows: recipients };
     }

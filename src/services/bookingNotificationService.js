@@ -23,7 +23,7 @@ const SELECT_RECIPIENTS = `
   ) booking_user ON TRUE
   WHERE s.status = 'アクティブ'
     AND BTRIM(s.contract_plan, ' 　' || CHR(9) || CHR(10) || CHR(13))
-        NOT IN ('', '永久会員', 'エントリープラン')
+        NOT IN ('', '永久会員', 'エントリープラン', '在籍プラン')
     AND ($1::date IS NULL OR COALESCE(reservations.reservation_count, 0) < 2)
 `;
 

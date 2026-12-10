@@ -24,7 +24,10 @@ function fixture({ tutors = [tutor(1)], students = [], post = async () => ({ dat
   async function db(sql, params) {
     queries.push({ sql, params });
     if (sql.includes('SELECT u.id')) return { rows: tutors };
-    if (sql.includes('WITH reservation_counts')) return { rows: students };
+    if (sql.includes('WITH reservation_counts')) {
+      assert.match(sql, /NOT IN \([^)]*'在籍プラン'/);
+      return { rows: students };
+    }
     if (sql.includes('ON CONFLICT')) {
       const key = params.join('/');
       if (claims.has(key)) return { rows: [] };
