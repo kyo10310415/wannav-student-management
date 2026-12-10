@@ -14030,7 +14030,32 @@ function closeLessonReportModal() {
   }
 }
 
+const studentProgressReads = new Map();
+async function refreshReportedStudentProgress(studentId, currentSession) {
+  const request = Symbol();
+  studentProgressReads.set(studentId, request);
+  const current = () => currentSession() && studentProgressReads.get(studentId) === request;
+  try {
+    const { data } = await axios.get(`${API_BASE}/api/students/${encodeURIComponent(studentId)}`);
+    if (!current()) return;
+    if (!data.success || data.data?.student_id !== studentId) throw new Error('Student progress unavailable');
+    const student = students.find(row => row.student_id === studentId);
+    if (student) {
+      student.lesson_progress = data.data.lesson_progress;
+      student.absence_count = data.data.absence_count;
+    }
+  } catch {
+    if (current()) showNotification('レッスン報告は保存済みですが、進捗を再取得できませんでした', 'warning');
+  } finally {
+    if (studentProgressReads.get(studentId) === request) studentProgressReads.delete(studentId);
+  }
+}
+
 async function submitLessonReport(studentId, lessonDate, tutorName) {
+  const token = sessionToken;
+  const userId = currentUser?.id;
+  const currentSession = () => !!token && sessionToken === token && currentUser?.id === userId;
+  const modal = document.getElementById('lessonReportModal');
   try {
     const lessonResult = document.getElementById('lessonResult').value;
     const missionSubmission = document.getElementById('missionSubmission').value;
@@ -14062,9 +14087,11 @@ async function submitLessonReport(studentId, lessonDate, tutorName) {
       tutor_name: tutorName || null
     }, {
       headers: {
-        'Authorization': `Bearer ${sessionToken}`
+        'Authorization': `Bearer ${token}`
       }
     });
+
+    if (!currentSession()) return;
     
     if (response.data.success) {
       showNotification('レッスン報告を保存しました', 'success');
@@ -14073,14 +14100,16 @@ async function submitLessonReport(studentId, lessonDate, tutorName) {
       const reportKey = `${studentId}-${lessonDate}`;
       lessonReportStatus[reportKey] = response.data.data;
       
-      closeLessonReportModal();
-      
-      // Reload the page to update button status
-      await renderTodayLessonsPage();
+      if (document.getElementById('lessonReportModal') === modal) closeLessonReportModal();
+      await refreshReportedStudentProgress(studentId, currentSession);
+      if (currentSession() && ['today', 'students', 'reservations', 'tutors', 'handover'].includes(currentPage)) {
+        await renderApp().catch(() => console.warn('[Lesson reports] Saved report view could not be refreshed'));
+      }
     } else {
       showNotification('保存に失敗しました: ' + response.data.error, 'error');
     }
   } catch (error) {
+    if (!currentSession()) return;
     console.error('レッスン報告送信エラー:', error);
     showNotification(
       error.response?.data?.error || 'レッスン報告の保存に失敗しました',

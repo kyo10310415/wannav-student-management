@@ -51,6 +51,18 @@ test('single student statistics preserve parameter binding, PRO spelling and no-
   const empty = await fixture(); assert.deepEqual(await empty.api.getStudentLessonStats(marker), { lesson_progress: null, absence_count: 0, completed_count: 0, total_reports: 0 });
 });
 
+test('all progress reads guard integer casts while unknown-number lessons still count as completed', async () => {
+  const f = await fixture();
+  await f.api.calculateStudentLessonStats();
+  await f.api.getStudentLessonStats(marker);
+  for (const sql of [...f.queries.map(([statement]) => statement), f.api.STUDENT_LESSON_PROGRESS_JOIN]) {
+    assert.match(sql, /pg_input_is_valid\(lesson_number, 'integer'\)\s+THEN lesson_number::integer/);
+    assert.match(sql, /lesson_number = 'PROプラン' OR lesson_number ~ '\^Pro_/);
+    assert.match(sql, /COUNT\(\*\) FILTER \(WHERE lesson_result = '実施済み'\)::int AS completed_count/);
+    assert.doesNotMatch(sql, /FROM lesson_reports WHERE lesson_number/);
+  }
+});
+
 test('date-range results preserve business payload and inclusive SQL date bounds', async () => {
   const rows = [{ student_id: marker, student_name: marker, homeroom_tutor: marker }]; const f = await fixture(rows);
   assert.equal(await f.api.getLessonReportsByDateRange('2026-10-01', '2026-10-31'), rows);

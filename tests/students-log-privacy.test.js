@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { inspect } from 'node:util';
 import { Hono } from 'hono';
 import { normalizeStudentTextTypeStudentId } from '../src/services/studentTextTypeService.js';
+import { STUDENT_LESSON_PROGRESS_JOIN } from '../src/services/lessonReportService.js';
 
 const marker = 'SYNTHETIC_STUDENT_PRIVATE';
 const failure = () => Object.assign(new Error(marker), { response: { data: marker }, config: { password: marker }, detail: marker });
@@ -22,7 +23,7 @@ async function fixture({ query = async () => ({ rows: [student] }), students = [
     fetchAllWanamiUsageCounts: wrap('allUsage', { [marker]: 3 }), fetchSuspensionMonthsMap: wrap('suspension', { [marker]: 2 }),
     fetchStudentTextTypeMap: wrap('text', new Map([[marker, '新']])), normalizeStudentTextTypeStudentId,
     fetchLessonStartDates: wrap('dates', { [marker]: '2025-12-01' }), calculateContinuedMonths: date => { dates.push(date); return 8; },
-    calculateStudentLessonStats: wrap('stats', { [marker]: { lesson_progress: 9, absence_count: 1 } }),
+    calculateStudentLessonStats: wrap('stats', { [marker]: { lesson_progress: 9, absence_count: 1 } }), STUDENT_LESSON_PROGRESS_JOIN,
   };
   let source = await readFile(new URL('../src/routes/students.js', import.meta.url), 'utf8');
   source = source.replace(/^import \{ ([^\n]+) \} from '[^']+';/gm, (_, names) => `const { ${names} } = deps;`);
@@ -54,6 +55,9 @@ test('read and usage success data and provider arguments remain available withou
   assert.equal(list.success, true); assert.equal(list.count, 1);
   assert.equal(list.data[0].student_id, marker); assert.equal(list.data[0].lesson_progress, 9); assert.equal(list.data[0].absence_count, 1);
   assert.deepEqual(await (await f.app.request('/' + marker)).json(), { success: true, data: student });
+  const detail = f.queries.find(call => call.sql.includes('WHERE s.student_id = $1'));
+  assert.ok(detail.sql.includes(STUDENT_LESSON_PROGRESS_JOIN));
+  assert.deepEqual(detail.params, [marker]);
   const usage = await (await f.app.request('/' + marker + '/wanami-usage?year=2026&month=10')).json();
   assert.deepEqual(usage.data, { student_id: marker, year: 2026, month: 10, count: 3 });
   assert.deepEqual(f.calls.find(call => call.name === 'usage').args, [marker, 2026, 10]);
