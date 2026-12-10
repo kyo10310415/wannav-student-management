@@ -4,7 +4,7 @@ function fixture(){
  const calls=[],requests=[],listeners=[],forms=[],logs=[];const elements={};
  const root=parent=>({root:parent,innerHTML:'',textContent:'',value:'',disabled:false,required:false,focused:false,contains(n){for(let p=n;p;p=p.root)if(p===this)return true;return false},classList:{values:new Set(['hidden']),add(v){this.values.add(v)},remove(v){this.values.delete(v)},contains(v){return this.values.has(v)}},focus(){this.focused=true},remove(){this.removed=true},addEventListener(type,callback){forms.push({type,callback})}});
  elements.content=root();for(const id of ['lessonReportModal','dailyReportHistoryModal','lc-add-form'])elements[id]=root(elements.content);
- for(const id of ['lessonResult','lessonNumber','proFields','proCurriculum','proTextNumber','lessonReportForm'])elements[id]=root(elements.lessonReportModal);
+ for(const id of ['lessonResult','lessonNumber','missionSubmission','proFields','proCurriculum','proTextNumber','lessonReportForm'])elements[id]=root(elements.lessonReportModal);
  for(const id of ['drHistoryTitle','drHistoryBody','drHistoryPager'])elements[id]=root(elements.dailyReportHistoryModal);
  elements['lc-new-number']=root(elements['lc-add-form']);
  const c={currentUser:{role:'admin'},sessionToken:'synthetic',currentPage:'today',dailyReportTutors:[{tutor_id:7,tutor_name:'Synthetic own'},{tutor_id:8,tutor_name:'Synthetic other'}],dailyReportViewTutorId:null,lessonContentsCache:[{lesson_number:'1'},{lesson_number:'Pro_動画_1'}],lessonReportStatus:{},document:{getElementById:id=>elements[id]?.removed?null:elements[id],createElement:()=>{const el=root();Object.defineProperty(el,'id',{set(value){elements[value]=el}});return el},body:{appendChild(el){for(const id of ['lessonResult','lessonNumber','proFields','proCurriculum','proTextNumber','lessonReportForm'])elements[id].root=el}},addEventListener:(type,callback)=>listeners.push({type,callback})},console:{log:(...args)=>logs.push(args),error:(...args)=>logs.push(args)},escapeHtml:value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),axios:{get:async(...args)=>{requests.push(args);return{data:{success:true,data:[],total:12,offset:0}}}}};
@@ -30,6 +30,31 @@ test('both report entry variants encode argument quotes instead of code interpol
  const f=fixture();f.install('function getLessonReportButton(', 'function renderTodayStudentRows');
  for(const existing of [false,true]){f.c.lessonReportStatus={'SYNTHETIC-2026-10-28':existing};const html=f.c.getLessonReportButton('SYNTHETIC','2026-10-28','Synthetic" <name>','Synthetic" <Tutor>');assert.ok(html.includes('data-report-student-name="Synthetic&quot; &lt;name&gt;"'));assert.equal(html.includes('onclick='),false);}
  assert.equal(f.logs.length,0);
+});
+test('mission submission restores the saved option and sends a new value or empty selection', async () => {
+ const f = fixture();
+ f.install('function showLessonReportModal(', 'let reportFilters');
+ const key = 'SYNTHETIC-2026-10-28';
+ f.c.lessonReportStatus[key] = { lesson_result: '実施済み', lesson_number: '1', mission_submission: '提出済み' };
+ f.c.API_BASE = '';
+ f.c.showNotification = () => {};
+ f.c.renderTodayLessonsPage = async () => {};
+ f.c.axios.post = async (url, body) => {
+  f.requests.push({ url, body });
+  return { data: { success: true, data: body } };
+ };
+ const show = () => f.c.showLessonReportModal('SYNTHETIC', '2026-10-28', 'Synthetic student', 'Synthetic Tutor');
+ show();
+ const markup = f.elements.lessonReportModal.innerHTML.match(/<select id="missionSubmission"[^>]*>([\s\S]*?)<\/select>/)[1];
+ assert.deepEqual([...markup.matchAll(/<option value="([^"]+)"/g)].map(match => match[1]), ['提出済み', '未提出', 'ミッションなし']);
+ assert.equal(f.elements.missionSubmission.value, '提出済み');
+ for (const value of ['未提出', '']) {
+  f.elements.missionSubmission.value = value;
+  await f.forms.filter(form => form.type === 'submit').at(-1).callback({ preventDefault() {} });
+  assert.equal(f.requests.at(-1).body.mission_submission, value || null);
+  show();
+  assert.equal(f.elements.missionSubmission.value, value);
+ }
 });
 test('daily history allows managers and only crew rows matching the existing displayed owner mapping',()=>{
  const f=fixture();f.c.currentPage='daily-reports';const open=id=>f.c.handleDailyHistoryClick({target:f.node('button[data-daily-history-action]',{dailyHistoryAction:'open',dailyTutorId:String(id),dailyTutorName:'Synthetic'})});
