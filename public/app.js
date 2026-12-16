@@ -408,6 +408,10 @@ function renderHeader() {
                 ${lessonContentsButton}
                 ${vqDiagnosisButton}
                 ${lessonReportsButton}
+                ${lessonReportsButton ? `
+                  <button data-nav-page="additional-lessons" class="px-4 py-2 rounded-lg font-semibold transition ${currentPage === 'additional-lessons' ? 'bg-white text-orange-600' : 'bg-orange-600 text-white hover:bg-orange-700'}">
+                    <i class="fas fa-calendar-plus mr-2"></i>追加レッスン管理
+                  </button>` : ''}
                 ${rouletteWinnersButton}
                 ${funnelManagementButton}
                 <span id="extension-review-nav">${extensionReviewButton}</span>
@@ -1021,6 +1025,8 @@ async function renderApp() {
     await renderDatabasePage();
   } else if (currentPage === 'vq-diagnosis') {
     await renderVQDiagnosisPage();
+  } else if (currentPage === 'additional-lessons') {
+    await renderAdditionalLessons();
   } else if (currentPage === 'lesson-reports') {
     await renderLessonReportsPage();
   } else if (currentPage === 'roulette-winners') {
