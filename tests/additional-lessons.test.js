@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRequests, matchRequests } from '../src/services/additionalLessons.js';
+import { parseRequests, matchRequests, buildAdditionalLessonItems } from '../src/services/additionalLessons.js';
 import routes from '../src/routes/additionalLessons.js';
 
 function request(day, deadline = '2026/12/31') {
@@ -14,7 +14,16 @@ const report = { student_id: 'ABC-1', lesson_date: '2026-12-20' };
 const requests = parseRequests([request(16), request(10)]);
 
 test('only requested columns are displayed, sorted by timestamp with stable keys', () => {
-  assert.deepEqual(requests[0].cells, ['2026/12/10','生徒',' abc－1 ','内容','希望','日付','振込','2026/12/31','担当','連絡']);
+  const matches = matchRequests(requests, [event(20)], [], []);
+  const students = [{ student_id: 'ABC-1', homeroom_tutor: '現在の担当' }];
+  const [unmatched, matched] = buildAdditionalLessonItems(requests, matches, students);
+  assert.deepEqual(matched.cells, ['2026/12/10','生徒',' abc－1 ','内容','希望','2026/12/20','振込','2026/12/31','現在の担当','連絡']);
+  assert.equal(unmatched.cells[5], '');
+  assert.equal(unmatched.cells[8], '現在の担当');
+  const saved = matchRequests(requests, [], matches, []);
+  const [, previous] = buildAdditionalLessonItems(requests, saved, []);
+  assert.equal(previous.cells[5], '2026/12/20');
+  assert.equal(previous.cells[8], '');
   assert.equal(requests[0].key, parseRequests([request(10, '')])[0].key);
 });
 test('one additional event maps once to oldest eligible request, inclusive of both boundaries', () => {

@@ -23,7 +23,8 @@ export function parseRequests(rows) {
     seen.add(key);
     return {
       key, stamp, student, date, deadline: sheetDate(row[13]),
-      cells: [date?.replaceAll('-', '/') || '日付不明', ...[2,3,4,5,6,12,13,14,15].map(i => row[i] || '')]
+      details: [2,3,4,5].map(i => row[i] || ''),
+      paidOn: row[12] || '', deadlineText: row[13] || '', contactedOn: row[15] || ''
     };
   }).sort((a,b) => a.stamp.localeCompare(b.stamp));
 }
@@ -61,6 +62,19 @@ export function matchRequests(requests, lessons, states, reports) {
   });
 }
 
+export function buildAdditionalLessonItems(requests, matches, students) {
+  const tutors = new Map(students.map(s => [normalizeStudentId(s.student_id), s.homeroom_tutor]));
+  return requests.map((r, i) => {
+    const { lesson_date, booked, completed } = matches[i];
+    const cells = [
+      r.date?.replaceAll('-', '/') || '日付不明', ...r.details,
+      lesson_date?.replaceAll('-', '/') || '', r.paidOn, r.deadlineText,
+      tutors.get(r.student) || '', r.contactedOn
+    ];
+    return { key: r.key, cells, booked, completed };
+  }).reverse();
+}
+
 async function fetchAdditionalBookings() {
   // The booking sheet may have data in row 1. Only fetch event ID, student, date and title.
   const { data } = await getSheets().spreadsheets.values.batchGet({
@@ -95,6 +109,9 @@ async function synchronize() {
   const client = await getClient();
   try {
     await client.query('BEGIN');
+    const studentIds = [...new Set(requests.map(r => r.student).filter(Boolean))];
+    const { rows: students } = await client.query(
+      'SELECT student_id, homeroom_tutor FROM students WHERE student_id = ANY($1::text[])', [studentIds]);
     await client.query('LOCK TABLE additional_lesson_status IN SHARE ROW EXCLUSIVE MODE');
     const { rows: states } = await client.query(`
       SELECT request_key, event_id, to_char(lesson_date, 'YYYY-MM-DD') AS lesson_date,
@@ -114,9 +131,7 @@ async function synchronize() {
       WHERE (s.event_id, s.lesson_date, s.booked, s.completed) IS DISTINCT FROM
         (EXCLUDED.event_id, EXCLUDED.lesson_date, EXCLUDED.booked, EXCLUDED.completed)`, [JSON.stringify(matches)]);
     await client.query('COMMIT');
-    return { warning, items: requests.map(({key, cells}, i) => ({
-      key, cells, booked: matches[i].booked, completed: matches[i].completed
-    })).reverse() };
+    return { warning, items: buildAdditionalLessonItems(requests, matches, students) };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
