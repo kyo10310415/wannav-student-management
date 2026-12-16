@@ -1864,6 +1864,18 @@ const migrations = [
     name: 'lesson_report_mission_submission',
     up: LESSON_REPORT_MISSION_SCHEMA,
     down: 'ALTER TABLE lesson_reports DROP COLUMN IF EXISTS mission_submission;'
+  },
+  {
+    version: 67,
+    name: 'additional_lesson_status',
+    up: `CREATE TABLE IF NOT EXISTS additional_lesson_status (
+      request_key TEXT PRIMARY KEY,
+      event_id TEXT UNIQUE,
+      lesson_date DATE,
+      booked BOOLEAN NOT NULL DEFAULT FALSE,
+      completed BOOLEAN NOT NULL DEFAULT FALSE
+    )`,
+    down: 'DROP TABLE IF EXISTS additional_lesson_status;'
   }
 ];
 

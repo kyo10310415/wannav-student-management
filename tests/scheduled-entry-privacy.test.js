@@ -7,7 +7,7 @@ const marker = 'SYNTHETIC_SCHEDULE_PRIVATE';
 async function fixture({ fail = false, disabled = false, monthEnd = true } = {}) {
   const schedules = [], calls = [], logs = [];
   const provider = name => async (...args) => { calls.push({ name, args }); if (fail) throw Object.assign(new Error(marker), { code: marker, response: { data: marker } }); return { message: marker, rowCount: 2, privateData: marker }; };
-  const names = ['sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
+  const names = ['syncAdditionalLessons','sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
   const deps = Object.fromEntries(names.map(name => [name, provider(name)]));
   deps.sendMonthlyBookingNotifications = provider('sendMonthlyBookingNotifications');
   deps.sendTutorBookingNotifications = provider('sendTutorBookingNotifications');
@@ -24,7 +24,7 @@ async function fixture({ fail = false, disabled = false, monthEnd = true } = {})
 test('all scheduled job errors and initial recovery hide provider diagnostics', async () => {
   const f = await fixture({ fail: true });
   for (const job of f.schedules) await job.callback();
-  assert.equal(f.schedules.length, 24);
+  assert.equal(f.schedules.length, 25);
   assert.equal(f.logs.join('\n').includes(marker), false);
   assert.equal(f.calls.some(call => call.name === 'query'), true);
 });
@@ -32,6 +32,7 @@ test('successful scheduled jobs retain calls and Tokyo schedule configuration wi
   const f = await fixture();
   for (const job of f.schedules) await job.callback();
   assert.equal(f.logs.join('\n').includes(marker), false);
+  assert.equal(f.calls.filter(call => call.name === 'syncAdditionalLessons').length, 1);
   assert.equal(f.schedules.every(job => job.options.timezone === 'Asia/Tokyo'), true);
   assert.equal(f.schedules.filter(job => job.expression === '0 17 5,10,20,25 * *').length, 1);
   assert.equal(f.calls.filter(call => call.name === 'sendMonthlyBookingNotifications').length, 1);
@@ -43,7 +44,7 @@ test('successful scheduled jobs retain calls and Tokyo schedule configuration wi
 });
 test('disabled reminder settings retain registration behavior', async () => {
   const f = await fixture({ disabled: true });
-  assert.equal(f.schedules.length, 19);
+  assert.equal(f.schedules.length, 20);
   for (const job of f.schedules) await job.callback();
   assert.equal(f.schedules.some(job => job.expression === '0 17 5,10,20,25 * *'), false);
   assert.equal(f.schedules.some(job => job.expression === '0 17 6,11,15,25,28-30 * *'), false);

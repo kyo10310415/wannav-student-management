@@ -177,3 +177,13 @@ test('browser adds credentials only to same-origin API calls for axios and fetch
   await assert.rejects(() => responseError({ response: { status: 401 }, config: requestInterceptor({ url: '/api/students' }) }));
   assert.equal(requestInterceptor({ url: '/api/students' }).headers, undefined);
 });
+
+test('additional lesson read and checkbox changes are restricted to managers', async () => {
+  for (const role of ['admin','leader','crew']) {
+    const {app} = fixture(role);
+    for (const method of ['GET','PATCH']) {
+      const path = '/api/additional-lessons' + (method === 'PATCH' ? '/' + 'a'.repeat(64) + '/booked/true' : '');
+      assert.equal((await app.request(path,{method,headers:authorized})).status,role === 'crew' ? 403 : 200);
+    }
+  }
+});

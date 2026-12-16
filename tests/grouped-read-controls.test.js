@@ -15,7 +15,7 @@ function fixture(){
  return {c,elements,calls,listeners,root,node};
 }
 const common=['today','reservations','helpers','students','red-list','extensions','suspensions','broadcast','tutors','daily-reports','schedules'];
-const managers=['handover','funnel','vq-diagnosis','lesson-reports','minutes','lesson-contents'];
+const managers=['handover','funnel','vq-diagnosis','lesson-reports','additional-lessons','minutes','lesson-contents'];
 const admins=['users','database','tutor-red-list'];
 test('navigation matches existing role-specific entries and preserves minutes filter reset',()=>{
  for(const role of ['admin','leader','crew']){

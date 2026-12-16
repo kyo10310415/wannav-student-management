@@ -39,6 +39,8 @@ import settingsRoutes from './routes/settings.js';
 import lessonCompletionRoutes from './routes/lessonCompletion.js';
 import lessonReportReminderRoutes from './routes/lessonReportReminder.js';
 import vqDiagnosisRoutes from './routes/vq-diagnosis.js';
+import additionalLessons from './routes/additionalLessons.js';
+import { syncAdditionalLessons } from './services/additionalLessons.js';
 import lessonReportRoutes from './routes/lessonReports.js';
 import redListRoutes from './routes/redList.js';
 import handoverRoutes from './routes/handover.js';
@@ -144,6 +146,7 @@ app.route('/api/lesson-completion', lessonCompletionRoutes);
 app.route('/api/lesson-report-reminder', lessonReportReminderRoutes);
 app.route('/api/vq-diagnosis', vqDiagnosisRoutes);
 app.route('/api/lesson-reports', lessonReportRoutes);
+app.route('/api/additional-lessons', additionalLessons);
 app.route('/api/red-list', redListRoutes);
 app.route('/api/handover', handoverRoutes);
 app.route('/api/tutor-red-list', tutorRedListRoutes);
@@ -173,6 +176,7 @@ app.get('/', (c) => {
         <script src="/authenticated-broadcast-images.js?v=${Date.now()}"></script>
         <script src="/app.js?v=${Date.now()}"></script>
         <script src="/extension-review.js?v=${Date.now()}"></script>
+        <script src="/additional-lessons.js?v=${Date.now()}"></script>
         <script src="/navigation-events.js?v=${Date.now()}"></script>
         <script src="/today-events.js?v=${Date.now()}"></script>
         <script src="/extension-stats-events.js?v=${Date.now()}"></script>
@@ -377,6 +381,15 @@ cron.schedule('0 * * * *', async () => {
 }, {
   timezone: 'Asia/Tokyo'
 });
+
+// Keep matches even when the rolling booking sheet drops older events.
+cron.schedule('*/15 * * * *', async () => {
+  try {
+    await syncAdditionalLessons();
+  } catch {
+    console.error('[Additional Lessons] Sync failed');
+  }
+}, { timezone: 'Asia/Tokyo' });
 
 // Schedule VQ diagnosis checker (runs every 5 minutes)
 // Checks Google Sheets for new VQ diagnosis results and sends Discord notifications
