@@ -1876,6 +1876,12 @@ const migrations = [
       completed BOOLEAN NOT NULL DEFAULT FALSE
     )`,
     down: 'DROP TABLE IF EXISTS additional_lesson_status;'
+  },
+  {
+    version: 68,
+    name: 'user_last_activity_date',
+    up: 'ALTER TABLE users ADD COLUMN IF NOT EXISTS last_activity_date DATE;',
+    down: 'ALTER TABLE users DROP COLUMN IF EXISTS last_activity_date;'
   }
 ];
 

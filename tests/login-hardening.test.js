@@ -125,3 +125,56 @@ test('password change validates before DB and updates password plus other sessio
   assert.deepEqual(Array.from(update.params), ['synthetic-new-hash', 7, 'fixture-current-session']);
   safe(f);
 });
+
+test('activity accepts only the session user and advances the server-side JST date once', async () => {
+  const f = await fixture();
+  assert.equal((await f.app.request('/activity', post({}))).status, 401);
+  assert.equal(f.queries.length, 0);
+  const app = new Hono();
+  app.use('*', async (c, next) => { c.set('authenticatedUser', { id: 7 }); await next(); });
+  app.route('/auth', f.app);
+  const result = await app.request('/auth/activity', post({ id: 8, date: '2099-12-31' }));
+  assert.equal(result.status, 200);
+  assert.equal(f.queries.length, 1);
+  const { sql, params } = f.queries[0];
+  assert.deepEqual([...params], [7]);
+  assert.match(sql, /WHERE id = \$1 AND \(last_activity_date IS NULL/);
+  assert.match(sql, /last_activity_date < \(CURRENT_TIMESTAMP AT TIME ZONE 'Asia\/Tokyo'\)::date/);
+});
+
+test('trusted actions are coalesced per user until JST midnight, with retries after failure', async () => {
+  const handlers = {};
+  let calls = 0;
+  let now = Date.parse('2026-12-31T14:59:59Z');
+  const context = vm.createContext({
+    document: { addEventListener: (name, handler) => { handlers[name] = handler; } },
+    axios: { post: async url => {
+      assert.equal(url, '/api/auth/activity');
+      if (++calls === 3) throw Error('temporary');
+    } },
+    Date: { now: () => now }, API_BASE: '', sessionToken: null, currentUser: null
+  });
+  vm.runInContext(await readFile(new URL('../public/user-activity.js', import.meta.url), 'utf8'), context);
+  const act = (name, isTrusted = true) => {
+    handlers[name]({ isTrusted });
+    return vm.runInContext('pendingUserActivity', context);
+  };
+  await act('click');
+  context.sessionToken = 'fixture';
+  context.currentUser = { id: 1 };
+  await act('click', false);
+  assert.equal(calls, 0);
+  await Promise.all([act('click'), act('input')]);
+  await act('wheel');
+  assert.equal(calls, 1);
+  now += 1000;
+  await act('keydown');
+  assert.equal(calls, 2);
+  context.currentUser = { id: 2 };
+  await act('click');
+  await act('change');
+  assert.equal(calls, 3);
+  now += 60000;
+  await act('touchmove');
+  assert.equal(calls, 4);
+});

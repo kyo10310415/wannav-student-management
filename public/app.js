@@ -8546,6 +8546,7 @@ async function handleLogin(e) {
       currentTutorName = currentUser.tutorName;
       
       localStorage.setItem('sessionToken', sessionToken);
+      recordUserActivity();
       
       // Check if password change is required
       if (currentUser.mustChangePassword) {
@@ -8680,6 +8681,7 @@ async function handleChangePassword(e, isFirstTime) {
     if (response.data.success) {
       alert('パスワードを変更しました');
       currentUser.mustChangePassword = false;
+      recordUserActivity();
       
       // Reload app with header and data
       renderHeader();
@@ -8753,6 +8755,8 @@ async function renderUsersPage() {
   `;
   
   try {
+    // Include today's first click when an admin opens this list.
+    await pendingUserActivity;
     // Fetch users
     const requestConfig = { headers: { 'Authorization': `Bearer ${sessionToken}` } };
     const response = await axios.get(`${API_BASE}/api/users`, requestConfig);
@@ -8791,6 +8795,7 @@ async function renderUsersPage() {
                 <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">Discord設定</th>
                 <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">パスワード変更必須</th>
                 <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">最終ログイン</th>
+                <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700 whitespace-nowrap">最終操作日</th>
                 <th class="px-4 py-3 text-left text-sm font-semibold text-gray-700">操作</th>
               </tr>
             </thead>
@@ -8858,6 +8863,9 @@ async function renderUsersPage() {
                   </td>
                   <td class="px-4 py-3 text-sm text-gray-600">
                     ${user.last_login ? new Date(user.last_login).toLocaleString('ja-JP') : '-'}
+                  </td>
+                  <td class="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">
+                    ${escapeHtml(user.last_activity_date || '-')}
                   </td>
                   <td class="px-4 py-3">
                     <button 
