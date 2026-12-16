@@ -24,7 +24,7 @@ async function renderAdditionalLessons() {
   const status = panel.querySelector('p');
   refresh.addEventListener('click', renderAdditionalLessons);
   const fields = ['生徒様氏名', '予約完了', 'レッスン実施済み', '申込日', '学籍番号', '追加レッスンの内容',
-    '先生の希望', '第一希望日', '振込完了日', '追加レッスン期日', '担当Tutor', '担当Tutorへの連絡日'];
+    '先生の希望', '追加レッスン日', '振込完了日', '追加レッスン期日', '担当Tutor', '担当Tutorへの連絡日'];
   const url = API_BASE + '/api/additional-lessons';
   try {
     const { data } = await axios.get(url);
