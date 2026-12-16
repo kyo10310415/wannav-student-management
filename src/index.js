@@ -175,6 +175,7 @@ app.get('/', (c) => {
         <script src="/authenticated-images.js?v=${Date.now()}"></script>
         <script src="/authenticated-broadcast-images.js?v=${Date.now()}"></script>
         <script src="/app.js?v=${Date.now()}"></script>
+        <script src="/user-activity.js?v=${Date.now()}"></script>
         <script src="/extension-review.js?v=${Date.now()}"></script>
         <script src="/additional-lessons.js?v=${Date.now()}"></script>
         <script src="/navigation-events.js?v=${Date.now()}"></script>

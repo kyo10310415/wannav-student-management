@@ -350,4 +350,20 @@ app.post('/reset-password', async (c) => {
   }
 });
 
+// Only the authenticated session and the server clock determine the recorded day.
+app.post('/activity', async c => {
+  const user = c.get('authenticatedUser');
+  if (!user?.id) return c.json({ success: false }, 401);
+  try {
+    await query(`
+      UPDATE users SET last_activity_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date
+      WHERE id = $1 AND (last_activity_date IS NULL
+        OR last_activity_date < (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Tokyo')::date)
+    `, [user.id]);
+    return c.json({ success: true });
+  } catch {
+    return c.json({ success: false }, 503);
+  }
+});
+
 export default app;

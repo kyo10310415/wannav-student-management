@@ -194,7 +194,7 @@ export function installApiAccess(app, { db, integrationKey = () => process.env.G
     }
     if (user.role === 'crew') {
       const crewWrites = [
-        ['POST', /^\/api\/auth\/(logout|change-password)$/],
+        ['POST', /^\/api\/auth\/(logout|change-password|activity)$/],
         ['PATCH', /^\/api\/students\/[^/]+\/pro-plan$/],
         ['POST', /^\/api\/lesson-reports$/],
         ['POST', /^\/api\/daily-reports(?:\/\d+\/comments)?$/],

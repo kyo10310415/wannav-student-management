@@ -69,6 +69,7 @@ app.get('/', requireAdmin, async (c) => {
         u.must_change_password,
         u.created_at,
         u.last_login,
+        to_char(u.last_activity_date, 'YYYY/MM/DD') AS last_activity_date,
         COALESCE(u.discord_webhook_url, '') <> '' AS has_discord_webhook,
         COALESCE(u.discord_user_id, '') <> '' AS has_discord_user_id,
         u.discord_reply_alerts_enabled,
