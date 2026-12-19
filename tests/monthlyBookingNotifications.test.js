@@ -31,6 +31,7 @@ function fixture(recipients, options = {}) {
   async function db(sql, args) {
     if (sql.includes('WITH reservation_counts')) {
       assert.match(sql, /NOT IN \([^)]*'在籍プラン'/);
+      assert.match(sql, /NOT \$3::boolean OR NOT EXISTS \([\s\S]*FROM handover_assignments ha[\s\S]*ha.student_id = s.student_id[\s\S]*BTRIM\(ha.handover_tutor_name,[^\n]+<> ''/);
       selectedBounds.push(args);
       return { rows: recipients };
     }
@@ -68,7 +69,7 @@ test('20th sends next month’s link even when the student has already booked tw
     })
   ]);
   assert.equal((await f.run('2026-12-20T08:00:00Z')).sent, 2);
-  assert.deepEqual(f.selectedBounds, [[null, null]]);
+  assert.deepEqual(f.selectedBounds, [[null, null, true]]);
   assert.equal(f.attempts[0].url, 'https://discord.com/channels/123/1000');
   assert.match(f.attempts[0].payload.content, /1月分のレッスン.*2回分のご予約/);
   assert.match(f.attempts[0].payload.content, /URL：https:\/\/example.test\/regular/);
@@ -105,7 +106,7 @@ test('booking links and reminders mention only the student with a valid ID for t
 test('25th uses next month’s counts and explicit months in both reminder variants', async () => {
   const f = fixture([recipient('S1'), recipient('S2', { reservation_count: 1 })]);
   await f.run('2026-12-25T08:00:00Z');
-  assert.deepEqual(f.selectedBounds, [['2027-01-01', '2027-02-01']]);
+  assert.deepEqual(f.selectedBounds, [['2027-01-01', '2027-02-01', true]]);
   const [noReservation, oneReservation] = f.attempts.map(attempt => attempt.payload.content);
   assert.match(noReservation, /1月分のレッスンのご予約がまだ確認できていない/);
   assert.match(noReservation, /お早めに2回分のご予約/);
@@ -121,7 +122,7 @@ test('5th and 10th use the current month and can each send a reminder', async ()
   const f = fixture([recipient('S1')]);
   assert.equal((await f.run('2027-01-05T08:00:00Z')).sent, 1);
   assert.equal((await f.run('2027-01-10T08:00:00Z')).sent, 1);
-  assert.deepEqual(f.selectedBounds, [['2027-01-01', '2027-02-01'], ['2027-01-01', '2027-02-01']]);
+  assert.deepEqual(f.selectedBounds, [['2027-01-01', '2027-02-01', false], ['2027-01-01', '2027-02-01', false]]);
   assert.match(f.attempts[0].payload.content, /1月分のレッスンのご予約/);
   assert.match(f.attempts[0].payload.content, /今月中に受講できなかったレッスンは、翌月へ/);
   assert.equal(await f.run('2027-01-10T15:00:00Z'), undefined); // January 11 in Tokyo
