@@ -100,17 +100,18 @@ test('unreserved notices show only matching Tutors their own students and omit e
 
 test('the previous-month notices and current-month notices use the correct month in JST', async () => {
   const dates = [
-    ['2026-12-30T08:00:00Z', '2027-01-01', '2027-02-01', '1月'],
-    ['2027-01-06T08:00:00Z', '2027-01-01', '2027-02-01', '1月'],
-    ['2027-01-11T08:00:00Z', '2027-01-01', '2027-02-01', '1月'],
-    ['2027-02-28T08:00:00Z', '2027-03-01', '2027-04-01', '3月'],
-    ['2028-02-29T08:00:00Z', '2028-03-01', '2028-04-01', '3月']
+    ['2026-12-25T08:00:00Z', '2027-01-01', '2027-02-01', '1月', true],
+    ['2026-12-30T08:00:00Z', '2027-01-01', '2027-02-01', '1月', true],
+    ['2027-01-06T08:00:00Z', '2027-01-01', '2027-02-01', '1月', false],
+    ['2027-01-11T08:00:00Z', '2027-01-01', '2027-02-01', '1月', false],
+    ['2027-02-28T08:00:00Z', '2027-03-01', '2027-04-01', '3月', true],
+    ['2028-02-29T08:00:00Z', '2028-03-01', '2028-04-01', '3月', true]
   ];
   const f = fixture({ students: [student('S1', '生徒A', 1)] });
-  for (const [iso, startDate, endDate, month] of dates) {
+  for (const [iso, startDate, endDate, month, excludeHandovers] of dates) {
     assert.equal((await f.run(iso)).sent, 1);
     const lookup = f.queries.filter(({ sql }) => sql.includes('WITH reservation_counts')).at(-1);
-    assert.deepEqual(lookup.params, [startDate, endDate]);
+    assert.deepEqual(lookup.params, [startDate, endDate, excludeHandovers]);
     assert.ok(f.attempts.at(-1).payload.content.includes(`生徒様の${month}の予約回数`));
   }
   for (const ordinaryDay of ['2028-02-28T08:00:00Z', '2027-01-28T08:00:00Z', '2027-01-29T08:00:00Z', '2027-01-11T15:00:00Z']) {

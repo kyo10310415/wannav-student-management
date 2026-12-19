@@ -24,11 +24,18 @@ const SELECT_RECIPIENTS = `
   WHERE s.status = 'アクティブ'
     AND BTRIM(s.contract_plan, ' 　' || CHR(9) || CHR(10) || CHR(13))
         NOT IN ('', '永久会員', 'エントリープラン', '在籍プラン')
+    AND (NOT $3::boolean OR NOT EXISTS (
+      SELECT 1 FROM handover_assignments ha
+      WHERE ha.student_id = s.student_id
+        AND BTRIM(ha.handover_tutor_name, ' 　' || CHR(9) || CHR(10) || CHR(13)) <> ''
+    ))
     AND ($1::date IS NULL OR COALESCE(reservations.reservation_count, 0) < 2)
 `;
 
-export async function getBookingNotificationStudents(db, month = null) {
-  const { rows } = await db(SELECT_RECIPIENTS, [month?.startDate ?? null, month?.endDate ?? null]);
+export async function getBookingNotificationStudents(db, month, { excludeHandovers }) {
+  const { rows } = await db(SELECT_RECIPIENTS, [
+    month?.startDate ?? null, month?.endDate ?? null, excludeHandovers
+  ]);
   return rows;
 }
 

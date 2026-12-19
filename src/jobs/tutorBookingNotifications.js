@@ -40,7 +40,7 @@ function getDeliveryPeriod(now) {
 
   const scheduledOn = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   const bookingMonth = day === 15 ? null : getBookingMonth(year, month, nextMonth ? 1 : 0);
-  return { scheduledOn, bookingMonth };
+  return { scheduledOn, bookingMonth, excludeHandovers: nextMonth };
 }
 
 function getTutorContacts(tutors) {
@@ -106,7 +106,9 @@ export async function sendTutorBookingNotifications({
   if (!contacts.length) return summary;
 
   const studentsByTutor = period.bookingMonth
-    ? getStudentsByTutor(await getBookingNotificationStudents(db, period.bookingMonth))
+    ? getStudentsByTutor(await getBookingNotificationStudents(db, period.bookingMonth, {
+        excludeHandovers: period.excludeHandovers
+      }))
     : null;
 
   for (const tutor of contacts) {
