@@ -15,7 +15,7 @@ async function fixture(role='admin') {
     if(sql.includes('INSERT INTO users'))return {rows:[{id:7,email:params[0],role:params[2]}]};
     return {rows:[{id:7,discord_reply_alerts_enabled:params?.[0]}]};
   };
-  const deps={Hono,query,getClient:async()=>({query:async(sql,params)=>{state.transactions.push({sql,params});return {rows:sql.includes('SELECT u.id')?[{id:7,email:'tutor@example.invalid'}]:sql.includes('UPDATE users')?[{id:7}]:[]}},release(){state.releases++}}),bcrypt:{hash:async()=>{state.hashes++;return 'synthetic-hash'}},generateTemporaryPassword:()=> 'synthetic-'+'issued'};
+  const deps={Hono,query,getClient:async()=>({query:async(sql,params)=>{state.transactions.push({sql,params});return {rows:sql.includes('SELECT u.id')?[{id:7,email:'tutor@example.invalid',additional_lesson_url:'https://example.invalid/existing'}]:sql.includes('UPDATE users')?[{id:7}]:[]}},release(){state.releases++}}),bcrypt:{hash:async()=>{state.hashes++;return 'synthetic-hash'}},generateTemporaryPassword:()=> 'synthetic-'+'issued'};
   let source=await readFile(new URL('../src/routes/users.js',import.meta.url),'utf8');source=source.replace(/^import .*;\r?\n/gm,'');
   const key='userSettingsBoundary'+sequence++;globalThis[key]=deps;let routes;
   try{routes=(await import('data:text/javascript;base64,'+Buffer.from(`const {Hono,query,getClient,bcrypt,generateTemporaryPassword}=globalThis[${JSON.stringify(key)}];const console={log(){},error(){}};\n`+source).toString('base64'))).default;}finally{delete globalThis[key];}
@@ -42,7 +42,7 @@ test('actual user write sizes cover missing/false length and encoded parameter b
 
 test('normal and exact-limit user updates preserve role/title/notification and trusted audit transaction',async()=>{
   const cases=[['POST','/api/users',{email:'Synthetic@Example.Invalid',role:'crew'}],['PUT','/api/users/7',{role:'leader'}],['PUT','/api/users/7/job-title',{job_title:'クルー'}],['PUT','/api/users/7/reply-alerts',{enabled:false}],['PUT','/api/users/7/discord',{discord_webhook_url:null,discord_user_id:null}],['PUT','/api/users/7/booking-links',{regularUrl:'https://example.invalid/regular',proUrl:''}]];
-  for(const [method,path,body] of cases){const f=await fixture();const data={...body,padding:''};data.padding='x'.repeat(262144-Buffer.byteLength(JSON.stringify(data)));assert.equal((await f.app.request(request(method,path,JSON.stringify(data)))).status,200,path);if(path.endsWith('booking-links')){assert.equal(f.state.releases,1);assert.deepEqual(f.state.transactions.find(x=>x.sql.includes('UPDATE users')).params,['https://example.invalid/regular',null,'7']);}if(method==='POST'){assert.equal(f.state.hashes,1);assert.equal(f.state.business.at(-1).params[0],'synthetic@example.invalid');}}
+  for(const [method,path,body] of cases){const f=await fixture();const data={...body,padding:''};data.padding='x'.repeat(262144-Buffer.byteLength(JSON.stringify(data)));assert.equal((await f.app.request(request(method,path,JSON.stringify(data)))).status,200,path);if(path.endsWith('booking-links')){assert.equal(f.state.releases,1);assert.deepEqual(f.state.transactions.find(x=>x.sql.includes('UPDATE users')).params,['https://example.invalid/regular',null,'7','https://example.invalid/existing']);}if(method==='POST'){assert.equal(f.state.hashes,1);assert.equal(f.state.business.at(-1).params[0],'synthetic@example.invalid');}}
 });
 
 test('unshaped user create/booking/Discord JSON and invalid text never reach mutation or hashing',async()=>{
@@ -58,7 +58,18 @@ test('unshaped user create/booking/Discord JSON and invalid text never reach mut
 });
 
 test('explicit null booking/Discord fields clear normally and broken stream remains private',async()=>{
-  const f=await fixture();assert.equal((await f.app.request(request('PUT','/api/users/7/booking-links',JSON.stringify({regularUrl:null,proUrl:null})))).status,200);assert.deepEqual(f.state.transactions.find(x=>x.sql.includes('UPDATE users')).params,[null,null,'7']);
+  const f=await fixture();assert.equal((await f.app.request(request('PUT','/api/users/7/booking-links',JSON.stringify({regularUrl:null,proUrl:null,additionalUrl:null})))).status,200);assert.deepEqual(f.state.transactions.find(x=>x.sql.includes('UPDATE users')).params,[null,null,'7',null]);
   assert.equal((await f.app.request(request('PUT','/api/users/7/discord',JSON.stringify({discord_webhook_url:null,discord_user_id:null})))).status,200);assert.deepEqual(f.state.business.at(-1).params,[null,null,'7']);
   const g=await fixture(),body=new ReadableStream({pull(c){c.error(Error('PRIVATE_SENTINEL'))}});const response=await g.app.request(request('POST','/api/users',body));assert.equal(response.status,400);assert.ok(!(await response.text()).includes('PRIVATE_SENTINEL'));assert.equal(g.state.business.length,0);
+});
+
+test('additional booking URL must be HTTPS without credentials and can be saved independently', async () => {
+  const f = await fixture();
+  const put = additionalUrl => f.app.request(request('PUT', '/api/users/7/booking-links', JSON.stringify({additionalUrl})));
+  for (const value of [42, {}, 'http://example.invalid', 'https://', 'https://user@example.invalid', 'https://example.invalid/ a']) {
+    assert.equal((await put(value)).status, 400);
+  }
+  assert.equal(f.state.transactions.length, 0);
+  assert.equal((await put(' https://example.invalid/additional ')).status, 200);
+  assert.equal(f.state.transactions.find(x => x.sql.includes('UPDATE users')).params[3], 'https://example.invalid/additional');
 });

@@ -40,6 +40,7 @@ import lessonCompletionRoutes from './routes/lessonCompletion.js';
 import lessonReportReminderRoutes from './routes/lessonReportReminder.js';
 import vqDiagnosisRoutes from './routes/vq-diagnosis.js';
 import additionalLessons from './routes/additionalLessons.js';
+import { sendAdditionalLessonNotices } from './jobs/additionalLessonNotices.js';
 import { syncAdditionalLessons } from './services/additionalLessons.js';
 import lessonReportRoutes from './routes/lessonReports.js';
 import redListRoutes from './routes/redList.js';
@@ -386,7 +387,13 @@ cron.schedule('0 * * * *', async () => {
 // Keep matches even when the rolling booking sheet drops older events.
 cron.schedule('*/15 * * * *', async () => {
   try {
-    await syncAdditionalLessons();
+    const { paid } = await syncAdditionalLessons();
+    if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
+      const { sent, pending, unconfirmed } = await sendAdditionalLessonNotices(paid);
+      if (sent || pending || unconfirmed) {
+        console.log('[Additional Lessons] Delivery summary', { sent, pending, unconfirmed });
+      }
+    }
   } catch {
     console.error('[Additional Lessons] Sync failed');
   }

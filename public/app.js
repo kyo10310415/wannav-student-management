@@ -8838,12 +8838,13 @@ async function renderUsersPage() {
                         data-tutor-name="${escapeHtml(user.tutor_name).replace(/"/g, '&quot;')}"
                         data-regular-url="${escapeHtml(user.funnel_regular_booking_url || '').replace(/"/g, '&quot;')}"
                         data-pro-url="${escapeHtml(user.funnel_pro_booking_url || '').replace(/"/g, '&quot;')}"
+                        data-additional-url="${escapeHtml(user.additional_lesson_url || '').replace(/"/g, '&quot;')}"
                         data-booking-prepare-action="open"
                         class="px-3 py-1 bg-teal-600 text-white rounded text-sm hover:bg-teal-700 transition whitespace-nowrap"
                         title="Tutor別の予約URLを編集"
                       >
                         <i class="fas fa-link mr-1"></i>
-                        ${user.funnel_regular_booking_url || user.funnel_pro_booking_url ? '設定済み' : '未設定'}
+                        ${user.funnel_regular_booking_url || user.funnel_pro_booking_url || user.additional_lesson_url ? '設定済み' : '未設定'}
                       </button>
                     ` : '<span class="text-xs text-gray-400">Tutor未紐付け</span>'}
                   </td>
@@ -8910,12 +8911,12 @@ async function renderUsersPage() {
 }
 
 function showEditBookingLinksModal(button) {
-  const { userId, email, tutorName, regularUrl, proUrl } = button.dataset;
+  const { userId, email, tutorName, regularUrl, proUrl, additionalUrl } = button.dataset;
   const modal = document.createElement('div');
   modal.id = 'edit-booking-links-modal';
   modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50';
   modal.innerHTML = `
-    <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4">
+    <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
       <div class="flex justify-between items-center p-6 border-b">
         <h2 class="text-2xl font-bold text-gray-800">
           <i class="fas fa-link mr-2 text-teal-600"></i>予約URL設定
@@ -8928,10 +8929,11 @@ function showEditBookingLinksModal(button) {
         <input type="hidden" id="booking-links-user-id" value="${escapeHtml(userId).replace(/"/g, '&quot;')}">
         <input type="hidden" id="booking-links-original-regular-url" value="${escapeHtml(regularUrl || '').replace(/"/g, '&quot;')}">
         <input type="hidden" id="booking-links-original-pro-url" value="${escapeHtml(proUrl || '').replace(/"/g, '&quot;')}">
+        <input type="hidden" id="booking-links-original-additional-url" value="${escapeHtml(additionalUrl || '').replace(/"/g, '&quot;')}">
         <div class="bg-teal-50 border border-teal-200 rounded-lg p-4 text-sm text-teal-900">
           <strong>${escapeHtml(tutorName)}</strong>（${escapeHtml(email)}）の予約URL
         </div>
-          <p class="text-sm text-gray-600">設定したURLを含むDiscordの手動投稿は投稿日が属する月に、自動送信した予約案内は対象のレッスン月に「予約リンク送付済み」として反映します。</p>
+          <p class="text-sm text-gray-600">通常・PROの予約URLを含むDiscordの手動投稿は投稿日が属する月に、自動送信した予約案内は対象のレッスン月に「予約リンク送付済み」として反映します。</p>
         <div>
           <label for="booking-links-regular-url" class="block text-sm font-semibold text-gray-700 mb-1">通常レッスン予約URL</label>
           <input id="booking-links-regular-url" type="url" value="${escapeHtml(regularUrl || '').replace(/"/g, '&quot;')}"
@@ -8940,6 +8942,11 @@ function showEditBookingLinksModal(button) {
         <div>
           <label for="booking-links-pro-url" class="block text-sm font-semibold text-gray-700 mb-1">PROプランレッスン予約URL</label>
           <input id="booking-links-pro-url" type="url" value="${escapeHtml(proUrl || '').replace(/"/g, '&quot;')}"
+            placeholder="https://..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
+        </div>
+        <div>
+          <label for="booking-links-additional-url" class="block text-sm font-semibold text-gray-700 mb-1">追加レッスンURL</label>
+          <input id="booking-links-additional-url" type="url" value="${escapeHtml(additionalUrl || '').replace(/"/g, '&quot;')}"
             placeholder="https://..." class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-teal-500">
         </div>
         <div class="border-t pt-4">
@@ -8987,6 +8994,7 @@ async function loadTutorBookingLinkHistory(userId) {
               <button type="button"
                 data-regular-url="${escapeHtml(item.new_regular_url || '').replace(/"/g, '&quot;')}"
                 data-pro-url="${escapeHtml(item.new_pro_url || '').replace(/"/g, '&quot;')}"
+                data-additional-url="${escapeHtml(item.new_additional_url || '').replace(/"/g, '&quot;')}"
                 data-booking-prepare-action="restore"
                 class="text-xs font-semibold text-teal-700 hover:text-teal-900">
                 <i class="fas fa-undo mr-1"></i>この時点の値を入力
@@ -8994,6 +9002,7 @@ async function loadTutorBookingLinkHistory(userId) {
             </div>
             <div class="mt-1 text-xs text-gray-600 break-all">通常: ${escapeHtml(item.new_regular_url || '未設定')}</div>
             <div class="mt-0.5 text-xs text-gray-600 break-all">PRO: ${escapeHtml(item.new_pro_url || '未設定')}</div>
+            <div class="mt-0.5 text-xs text-gray-600 break-all">追加: ${escapeHtml(item.new_additional_url || '未設定')}</div>
           </div>
         `).join('')}
       </div>`;
@@ -9006,6 +9015,7 @@ async function loadTutorBookingLinkHistory(userId) {
 function restoreTutorBookingLinksFromHistory(button) {
   document.getElementById('booking-links-regular-url').value = button.dataset.regularUrl || '';
   document.getElementById('booking-links-pro-url').value = button.dataset.proUrl || '';
+  document.getElementById('booking-links-additional-url').value = button.dataset.additionalUrl || '';
   showNotification('履歴の値を入力欄へ反映しました。保存すると確定します', 'info');
 }
 
@@ -9014,18 +9024,21 @@ async function saveTutorBookingLinks(event) {
   const userId = document.getElementById('booking-links-user-id').value;
   const regularUrl = document.getElementById('booking-links-regular-url').value.trim();
   const proUrl = document.getElementById('booking-links-pro-url').value.trim();
+  const additionalUrl = document.getElementById('booking-links-additional-url').value.trim();
   const originalRegularUrl = document.getElementById('booking-links-original-regular-url').value.trim();
   const originalProUrl = document.getElementById('booking-links-original-pro-url').value.trim();
+  const originalAdditionalUrl = document.getElementById('booking-links-original-additional-url').value.trim();
   const clearedLabels = [];
   if (originalRegularUrl && !regularUrl) clearedLabels.push('通常レッスン予約URL');
   if (originalProUrl && !proUrl) clearedLabels.push('PROプランレッスン予約URL');
+  if (originalAdditionalUrl && !additionalUrl) clearedLabels.push('追加レッスンURL');
   if (clearedLabels.length > 0 && !confirm(`${clearedLabels.join('・')}を未設定にします。よろしいですか？`)) {
     return;
   }
   try {
     await axios.put(
       `${API_BASE}/api/users/${userId}/booking-links`,
-      { regularUrl, proUrl },
+      { regularUrl, proUrl, additionalUrl },
       { headers: { 'Authorization': `Bearer ${sessionToken}` } }
     );
     showNotification('予約URL設定を保存しました', 'success');

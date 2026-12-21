@@ -7,7 +7,7 @@ const marker = 'SYNTHETIC_SCHEDULE_PRIVATE';
 async function fixture({ fail = false, disabled = false, monthEnd = true } = {}) {
   const schedules = [], calls = [], logs = [];
   const provider = name => async (...args) => { calls.push({ name, args }); if (fail) throw Object.assign(new Error(marker), { code: marker, response: { data: marker } }); return { message: marker, rowCount: 2, privateData: marker }; };
-  const names = ['syncAdditionalLessons','sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
+  const names = ['sendAdditionalLessonNotices','syncAdditionalLessons','sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
   const deps = Object.fromEntries(names.map(name => [name, provider(name)]));
   deps.sendMonthlyBookingNotifications = provider('sendMonthlyBookingNotifications');
   deps.sendTutorBookingNotifications = provider('sendTutorBookingNotifications');
@@ -33,6 +33,7 @@ test('successful scheduled jobs retain calls and Tokyo schedule configuration wi
   for (const job of f.schedules) await job.callback();
   assert.equal(f.logs.join('\n').includes(marker), false);
   assert.equal(f.calls.filter(call => call.name === 'syncAdditionalLessons').length, 1);
+  assert.equal(f.calls.filter(call => call.name === 'sendAdditionalLessonNotices').length, 1);
   assert.equal(f.schedules.every(job => job.options.timezone === 'Asia/Tokyo'), true);
   assert.equal(f.schedules.filter(job => job.expression === '0 17 5,10,20,25 * *').length, 1);
   assert.equal(f.calls.filter(call => call.name === 'sendMonthlyBookingNotifications').length, 1);
@@ -48,7 +49,7 @@ test('disabled reminder settings retain registration behavior', async () => {
   for (const job of f.schedules) await job.callback();
   assert.equal(f.schedules.some(job => job.expression === '0 17 5,10,20,25 * *'), false);
   assert.equal(f.schedules.some(job => job.expression === '0 17 6,11,15,25,28-30 * *'), false);
-  for (const name of ['sendDailyReminders','sendDailyStatsReport','sendLessonReportReminder']) assert.equal(f.calls.some(call => call.name === name), false);
+  for (const name of ['sendAdditionalLessonNotices','sendDailyReminders','sendDailyStatsReport','sendLessonReportReminder']) assert.equal(f.calls.some(call => call.name === name), false);
 });
 test('month-end gates still skip monthly tutor jobs on ordinary days', async () => {
   const f = await fixture({ monthEnd: false });

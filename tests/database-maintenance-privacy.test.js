@@ -1,3 +1,4 @@
+import { ADDITIONAL_LESSON_NOTICE_SCHEMA } from '../src/db/additional-lesson-notice-schema.js';
 import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from '../src/db/tutor-monthly-snapshot-schema.js';
 import { LESSON_REPORT_MISSION_SCHEMA } from '../src/db/lesson-report-mission-schema.js';
 import test from 'node:test';
@@ -100,7 +101,7 @@ async function migrationFixture({ failOnVersion, failOnSchema = false, direct = 
   source = source.replace(/^import .*\r?\n/gm, '').replaceAll('import.meta.url', 'diagnosticUrl')
     .replace('export { runMigrations };', 'globalThis.runMigrations = runMigrations;')
     .replace(/runMigrations\(\)(\r?\n\s*\.then)/, 'globalThis.cliDone = runMigrations()$1');
-  const context = { ...log, TUTOR_MONTHLY_SNAPSHOT_SCHEMA, LESSON_REPORT_MISSION_SCHEMA, getPool: () => pool, diagnosticUrl: direct ? 'file:///fixture/migrate.js' : 'not-executed',
+  const context = { ...log, TUTOR_MONTHLY_SNAPSHOT_SCHEMA, LESSON_REPORT_MISSION_SCHEMA, ADDITIONAL_LESSON_NOTICE_SCHEMA, getPool: () => pool, diagnosticUrl: direct ? 'file:///fixture/migrate.js' : 'not-executed',
     process: { argv: ['node', '/fixture/migrate.js'], exit: code => exits.push(code) } };
   vm.runInNewContext(source, context);
   return { ...log, calls, exits, applied, run: context.runMigrations, cliDone: context.cliDone };

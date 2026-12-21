@@ -54,3 +54,32 @@ export function getDiscordMentionId(value) {
   const id = typeof value === 'string' ? value.trim() : '';
   return /^[1-9]\d{16,19}$/.test(id) ? id : null;
 }
+
+const DISCORD_CHAT_URL = /^https:\/\/(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com\/channels\/\d+\/(\d+)(?:\/\d+)?\/?(?:[?#].*)?$/i;
+
+export function isBookingUrl(url) {
+  if (!/^https:\/\/[^\s<>]+$/i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
+export function getChatUrls(contacts) {
+  const chats = new Map();
+  for (const { studentId, chatUrl, discordId } of contacts) {
+    const channelId = chatUrl?.match(DISCORD_CHAT_URL)?.[1];
+    if (!channelId) continue;
+    const mentionId = getDiscordMentionId(discordId);
+    if (!chats.has(studentId)) {
+      chats.set(studentId, { channelId, chatUrl, mentionId });
+    } else if (chats.get(studentId)?.channelId !== channelId) {
+      chats.set(studentId, null);
+    } else if (chats.get(studentId).mentionId !== mentionId) {
+      chats.get(studentId).mentionId = null;
+    }
+  }
+  return chats;
+}

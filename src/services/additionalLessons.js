@@ -88,13 +88,25 @@ async function fetchAdditionalBookings() {
   }).filter(l => l.title?.includes('追加'));
 }
 
+// A missing or ambiguous timestamp must never make a historical request eligible.
+export function isNewRequest(request, startedAt, now) {
+  return Boolean(request.student && request.date && startedAt && now &&
+    /^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(request.stamp) &&
+    request.stamp > startedAt && request.stamp <= now);
+}
+
+export function paidRequests(requests, cutoff) {
+  return requests.filter(r => sheetDate(r.paidOn) && isNewRequest(r, cutoff?.started_at, cutoff?.now))
+    .map(r => ({ request_key: r.key, student_id: r.student }));
+}
+
 async function synchronize() {
   const sheet = await getSheets().spreadsheets.values.get({
     spreadsheetId: '1ePXR97ZUTVDschhqYu7aCHPxN5KNShymcLCo7irqXFQ',
     range: "'追加レッスン'!A1:P"
   });
   const [header, ...rows] = sheet.data.values || [];
-  if (header?.[0] !== 'タイムスタンプ' || header[3] !== '学籍番号' || header[13] !== '追加レッスン期日') {
+  if (header?.[0] !== 'タイムスタンプ' || header[3] !== '学籍番号' || header[12] !== '振込完了日' || header[13] !== '追加レッスン期日') {
     throw new Error('Unexpected additional lesson columns');
   }
   const requests = parseRequests(rows);
@@ -122,16 +134,24 @@ async function synchronize() {
       SELECT student_id, to_char(lesson_date, 'YYYY-MM-DD') AS lesson_date
       FROM lesson_reports WHERE lesson_result = '実施済み' AND lesson_date = ANY($1::date[])`, [dates]);
     const matches = matchRequests(requests, lessons, states, reports);
+    const { rows: [cutoff] } = await client.query(`
+      SELECT to_char(started_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI:SS') AS started_at,
+             to_char(NOW() AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI:SS') AS now
+      FROM additional_lesson_notice_start WHERE singleton`);
+    // Set once on INSERT; paid date edits and later syncs never promote old rows.
+    matches.forEach((match, i) => {
+      match.notice_eligible = isNewRequest(requests[i], cutoff?.started_at, cutoff?.now);
+    });
     await client.query(`
-      INSERT INTO additional_lesson_status AS s (request_key, event_id, lesson_date, booked, completed)
-      SELECT request_key, event_id, lesson_date, booked, completed
+      INSERT INTO additional_lesson_status AS s (request_key, event_id, lesson_date, booked, completed, notice_eligible)
+      SELECT request_key, event_id, lesson_date, booked, completed, notice_eligible
       FROM jsonb_populate_recordset(NULL::additional_lesson_status, $1::jsonb)
       ON CONFLICT (request_key) DO UPDATE SET event_id = EXCLUDED.event_id,
         lesson_date = EXCLUDED.lesson_date, booked = EXCLUDED.booked, completed = EXCLUDED.completed
       WHERE (s.event_id, s.lesson_date, s.booked, s.completed) IS DISTINCT FROM
         (EXCLUDED.event_id, EXCLUDED.lesson_date, EXCLUDED.booked, EXCLUDED.completed)`, [JSON.stringify(matches)]);
     await client.query('COMMIT');
-    return { warning, items: buildAdditionalLessonItems(requests, matches, students) };
+    return { warning, items: buildAdditionalLessonItems(requests, matches, students), paid: paidRequests(requests, cutoff) };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
