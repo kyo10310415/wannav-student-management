@@ -7,7 +7,8 @@ const app = new Hono();
 app.get('/', async c => {
   c.header('Cache-Control', 'no-store');
   try {
-    return c.json(await syncAdditionalLessons());
+    const { items, warning } = await syncAdditionalLessons();
+    return c.json({ items, warning });
   } catch {
     return c.json({ error: '追加レッスンを取得できません。シートの共有設定・列構成とDBの設定をご確認ください。' }, 503);
   }

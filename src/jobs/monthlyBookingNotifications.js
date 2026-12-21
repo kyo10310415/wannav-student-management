@@ -3,7 +3,7 @@ import { sendDiscordMessage } from '../services/discordService.js';
 import { resolveTutorBookingLink } from '../services/funnelDiscordService.js';
 import { fetchStudentBroadcastInfo } from '../services/sheetsService.js';
 import { getJstDateParts } from '../services/tutorSatisfactionService.js';
-import { getBookingMonth, getBookingNotificationStudents, getDiscordMentionId } from '../services/bookingNotificationService.js';
+import { getBookingMonth, getBookingNotificationStudents, getChatUrls, isBookingUrl } from '../services/bookingNotificationService.js';
 
 const CLAIM_DELIVERY = `
   INSERT INTO monthly_booking_notifications (scheduled_on, student_id, target_month)
@@ -17,8 +17,6 @@ const CONFIRM_DELIVERY = `
   SET sent_at = NOW(), discord_message_id = $3
   WHERE scheduled_on = $1::date AND student_id = $2
 `;
-
-const DISCORD_CHAT_URL = /^https:\/\/(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com\/channels\/\d+\/(\d+)(?:\/\d+)?\/?(?:[?#].*)?$/i;
 
 function getDeliveryPeriod(now) {
   const { year, month, day } = getJstDateParts(now);
@@ -85,33 +83,6 @@ URL：${url}
 ※すでにご予約・担任の先生へのご連絡がお済みの場合は、行き違いのご案内となりますことをご了承ください。
 
 どうぞよろしくお願いいたします。`;
-}
-
-function isBookingUrl(url) {
-  if (!/^https:\/\/[^\s<>]+$/i.test(url)) return false;
-  try {
-    const parsed = new URL(url);
-    return !parsed.username && !parsed.password;
-  } catch {
-    return false;
-  }
-}
-
-function getChatUrls(contacts) {
-  const chats = new Map();
-  for (const { studentId, chatUrl, discordId } of contacts) {
-    const channelId = chatUrl?.match(DISCORD_CHAT_URL)?.[1];
-    if (!channelId) continue;
-    const mentionId = getDiscordMentionId(discordId);
-    if (!chats.has(studentId)) {
-      chats.set(studentId, { channelId, chatUrl, mentionId });
-    } else if (chats.get(studentId)?.channelId !== channelId) {
-      chats.set(studentId, null);
-    } else if (chats.get(studentId).mentionId !== mentionId) {
-      chats.get(studentId).mentionId = null;
-    }
-  }
-  return chats;
 }
 
 export async function sendMonthlyBookingNotifications({

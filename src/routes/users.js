@@ -76,6 +76,7 @@ app.get('/', requireAdmin, async (c) => {
         u.job_title,
         u.funnel_regular_booking_url,
         u.funnel_pro_booking_url,
+        u.additional_lesson_url,
         t.tutor_name as tutor_name,
         t.employee_id as tutor_number
       FROM users u
@@ -137,7 +138,7 @@ app.get('/:id/booking-links/history', requireAdmin, async (c) => {
     }
     const result = await query(
       `SELECT id, previous_regular_url, previous_pro_url,
-              new_regular_url, new_pro_url, changed_by, change_source, changed_at
+              new_regular_url, new_pro_url, new_additional_url, changed_by, change_source, changed_at
          FROM tutor_booking_url_history
         WHERE user_id = $1 OR LOWER(user_email) = LOWER($2)
         ORDER BY changed_at DESC, id DESC
@@ -157,7 +158,7 @@ app.put('/:id/booking-links', requireAdmin, async (c) => {
   try {
     const userId = c.req.param('id');
     const body = await readUserSettingsBody(c);
-    if (!body || !optionalUserText(body.regularUrl) || !optionalUserText(body.proUrl)) return c.json({ success: false, error: '設定が不正です' }, 400);
+    if (!body || !optionalUserText(body.regularUrl) || !optionalUserText(body.proUrl) || !optionalUserText(body.additionalUrl)) return c.json({ success: false, error: '設定が不正です' }, 400);
     const { regularUrl = '', proUrl = '' } = body;
     for (const [label, value] of [['通常レッスン', regularUrl], ['PROプランレッスン', proUrl]]) {
       if (value && !/^https:\/\//i.test(String(value).trim())) {
@@ -165,6 +166,14 @@ app.put('/:id/booking-links', requireAdmin, async (c) => {
       }
     }
 
+    const additionalUrl = body.additionalUrl?.trim() || null;
+    if (additionalUrl) {
+      let parsed;
+      try { parsed = new URL(additionalUrl); } catch {}
+      if (!/^https:\/\/[^\s<>]+$/i.test(additionalUrl) || !parsed || parsed.username || parsed.password) {
+        return c.json({ success: false, error: '追加レッスンURLには有効なHTTPSのURLを入力してください' }, 400);
+      }
+    }
     const normalizedRegularUrl = String(regularUrl ?? '').trim() || null;
     const normalizedProUrl = String(proUrl ?? '').trim() || null;
     client = await getClient();
@@ -175,7 +184,7 @@ app.put('/:id/booking-links', requireAdmin, async (c) => {
       [c.get('currentUser')?.email || 'unknown']
     );
     const currentResult = await client.query(
-      `SELECT u.id, u.email, u.funnel_regular_booking_url, u.funnel_pro_booking_url
+      `SELECT u.id, u.email, u.funnel_regular_booking_url, u.funnel_pro_booking_url, u.additional_lesson_url
          FROM users u
         WHERE u.id = $1
           AND EXISTS (
@@ -193,10 +202,14 @@ app.put('/:id/booking-links', requireAdmin, async (c) => {
       `UPDATE users
           SET funnel_regular_booking_url = $1,
               funnel_pro_booking_url = $2,
+              additional_lesson_url = $4,
               updated_at = NOW()
         WHERE id = $3
       RETURNING id`,
-      [normalizedRegularUrl, normalizedProUrl, userId]
+      [body.regularUrl === undefined ? currentResult.rows[0].funnel_regular_booking_url : normalizedRegularUrl,
+        body.proUrl === undefined ? currentResult.rows[0].funnel_pro_booking_url : normalizedProUrl,
+        userId,
+        body.additionalUrl === undefined ? currentResult.rows[0].additional_lesson_url : additionalUrl]
     );
     await client.query('COMMIT');
     return c.json({ success: true, data: result.rows[0], message: '予約URL設定を保存しました' });

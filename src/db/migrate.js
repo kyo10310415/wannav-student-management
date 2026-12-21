@@ -1,6 +1,32 @@
+import { ADDITIONAL_LESSON_NOTICE_SCHEMA } from './additional-lesson-notice-schema.js';
 import { getPool } from './connection.js';
 import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from './tutor-monthly-snapshot-schema.js';
 import { LESSON_REPORT_MISSION_SCHEMA } from './lesson-report-mission-schema.js';
+
+const BOOKING_HISTORY_TRIGGER = `
+      CREATE OR REPLACE FUNCTION log_tutor_booking_url_change()
+      RETURNS TRIGGER AS $$
+      BEGIN
+        IF OLD.funnel_regular_booking_url IS DISTINCT FROM NEW.funnel_regular_booking_url
+           OR OLD.funnel_pro_booking_url IS DISTINCT FROM NEW.funnel_pro_booking_url THEN
+          INSERT INTO tutor_booking_url_history
+            (user_id, user_email, previous_regular_url, previous_pro_url,
+             new_regular_url, new_pro_url, changed_by, change_source)
+          VALUES
+            (NEW.id, NEW.email, OLD.funnel_regular_booking_url, OLD.funnel_pro_booking_url,
+             NEW.funnel_regular_booking_url, NEW.funnel_pro_booking_url,
+             COALESCE(NULLIF(current_setting('app.booking_url_changed_by', TRUE), ''), 'database'),
+             COALESCE(NULLIF(current_setting('app.booking_url_change_source', TRUE), ''), 'database'));
+        END IF;
+        RETURN NEW;
+      END;
+      $$ LANGUAGE plpgsql;
+
+      DROP TRIGGER IF EXISTS trg_log_tutor_booking_url_change ON users;
+      CREATE TRIGGER trg_log_tutor_booking_url_change
+        AFTER UPDATE OF funnel_regular_booking_url, funnel_pro_booking_url ON users
+        FOR EACH ROW EXECUTE FUNCTION log_tutor_booking_url_change();
+`;
 
 const migrations = [
   {
@@ -1673,28 +1699,7 @@ const migrations = [
       WHERE u.funnel_regular_booking_url IS NOT NULL
          OR u.funnel_pro_booking_url IS NOT NULL;
 
-      CREATE OR REPLACE FUNCTION log_tutor_booking_url_change()
-      RETURNS TRIGGER AS $$
-      BEGIN
-        IF OLD.funnel_regular_booking_url IS DISTINCT FROM NEW.funnel_regular_booking_url
-           OR OLD.funnel_pro_booking_url IS DISTINCT FROM NEW.funnel_pro_booking_url THEN
-          INSERT INTO tutor_booking_url_history
-            (user_id, user_email, previous_regular_url, previous_pro_url,
-             new_regular_url, new_pro_url, changed_by, change_source)
-          VALUES
-            (NEW.id, NEW.email, OLD.funnel_regular_booking_url, OLD.funnel_pro_booking_url,
-             NEW.funnel_regular_booking_url, NEW.funnel_pro_booking_url,
-             COALESCE(NULLIF(current_setting('app.booking_url_changed_by', TRUE), ''), 'database'),
-             COALESCE(NULLIF(current_setting('app.booking_url_change_source', TRUE), ''), 'database'));
-        END IF;
-        RETURN NEW;
-      END;
-      $$ LANGUAGE plpgsql;
-
-      DROP TRIGGER IF EXISTS trg_log_tutor_booking_url_change ON users;
-      CREATE TRIGGER trg_log_tutor_booking_url_change
-        AFTER UPDATE OF funnel_regular_booking_url, funnel_pro_booking_url ON users
-        FOR EACH ROW EXECUTE FUNCTION log_tutor_booking_url_change();
+      ${BOOKING_HISTORY_TRIGGER}
 
       COMMENT ON TABLE tutor_booking_url_history IS 'Tutor別予約URLの変更履歴・復元用スナップショット';
     `,
@@ -1882,6 +1887,20 @@ const migrations = [
     name: 'user_last_activity_date',
     up: 'ALTER TABLE users ADD COLUMN IF NOT EXISTS last_activity_date DATE;',
     down: 'ALTER TABLE users DROP COLUMN IF EXISTS last_activity_date;'
+  },
+  {
+    version: 69,
+    name: 'additional_lesson_payment_notice',
+    up: ADDITIONAL_LESSON_NOTICE_SCHEMA,
+    down: `
+      ${BOOKING_HISTORY_TRIGGER}
+      ALTER TABLE users DROP COLUMN IF EXISTS additional_lesson_url;
+      ALTER TABLE tutor_booking_url_history DROP COLUMN IF EXISTS new_additional_url;
+      ALTER TABLE additional_lesson_status DROP COLUMN IF EXISTS notice_eligible,
+        DROP COLUMN IF EXISTS notice_claimed_at, DROP COLUMN IF EXISTS notice_sent_at,
+        DROP COLUMN IF EXISTS notice_message_id;
+      DROP TABLE IF EXISTS additional_lesson_notice_start;
+    `
   }
 ];
 

@@ -13,6 +13,7 @@ const client = new Client({
 });
 
 let isClientReady = false;
+export const isDiscordReady = () => client.isReady();
 
 // Initialize Discord client
 client.once('ready', () => {
