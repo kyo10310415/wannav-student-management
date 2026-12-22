@@ -8463,6 +8463,7 @@ async function verifySession() {
  * Show login page
  */
 function showLoginPage() {
+  document.getElementById('issued-password-dialog')?.close();
   destroyTutorNpsChart();
   if (typeof clearAllBroadcastAuthenticatedImages === 'function') clearAllBroadcastAuthenticatedImages();
   closeEditDiscordModal();
@@ -9216,14 +9217,51 @@ async function updateUserJobTitle(userId, newJobTitle, input) {
 }
 
 /**
- * Reset user password
+ * Reset user password and display credentials shared with the create-user flow.
  */
 function showIssuedTemporaryPassword(data) {
   if (typeof data.temporaryPassword !== 'string' || !data.temporaryPassword) {
     alert(data.message);
     return;
   }
-  alert(data.message + '\n\n仮パスワード: ' + data.temporaryPassword + '\n\nこの画面を閉じると再表示できません。安全な方法で本人へ伝えてください。次回ログイン時に変更が必要です。');
+
+  const dialog = document.createElement('dialog');
+  dialog.id = 'issued-password-dialog';
+  dialog.setAttribute('aria-labelledby', 'issued-password-title');
+  dialog.className = 'w-11/12 max-w-lg rounded-xl bg-white p-6 text-gray-900 shadow-xl backdrop:bg-gray-900/50';
+  dialog.innerHTML = `
+    <h2 id="issued-password-title" class="text-lg font-bold"></h2>
+    <label for="issued-password" class="mt-5 block text-sm font-semibold">仮パスワード</label>
+    <input id="issued-password" type="text" readonly autofocus autocomplete="off" spellcheck="false"
+      class="mt-2 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-3 font-mono text-base select-all">
+    <p role="status" class="mt-2 text-sm text-gray-700"></p>
+    <p class="my-4 text-sm text-gray-600">閉じると再表示できません。安全な方法で本人に伝えてください。次回ログイン時に変更が必要です。</p>
+    <form method="dialog" class="flex flex-wrap justify-end gap-3">
+      <button type="submit" class="rounded-lg border border-gray-300 px-4 py-2 hover:bg-gray-50">閉じる</button>
+      <button type="button" class="rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700">仮パスワードをコピー</button>
+    </form>`;
+  const field = dialog.querySelector('input');
+  const status = dialog.querySelector('[role="status"]');
+  dialog.querySelector('h2').textContent = data.message;
+  field.value = data.temporaryPassword;
+  field.addEventListener('click', () => field.select());
+  dialog.querySelector('button[type="button"]').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'コピーしました。';
+    } catch {
+      field.focus();
+      field.select();
+      status.textContent = '自動コピーできませんでした。選択した仮パスワードを手動でコピーしてください。';
+    }
+  });
+  dialog.addEventListener('close', () => {
+    field.value = '';
+    dialog.remove();
+  }, { once: true });
+  document.body.appendChild(dialog);
+  dialog.showModal();
+  field.select();
 }
 
 async function resetUserPassword(userId, email) {

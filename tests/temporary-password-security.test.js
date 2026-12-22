@@ -134,13 +134,46 @@ test('admin UI shows issued credentials without browser storage and keeps the ge
   const source = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
   const match = source.match(/function showIssuedTemporaryPassword\(data\) \{[\s\S]*?\n\}/);
   assert.ok(match);
-  const alerts = [];
-  const context = { alert: value => alerts.push(value) };
+  const alerts = [], copied = [], handlers = {};
+  const field = {
+    select() { this.selected = true; },
+    focus() { this.focused = true; },
+    addEventListener(type, handler) { handlers.fieldClick = handler; }
+  };
+  const status = {}, title = {};
+  const button = { addEventListener(type, handler) { handlers.copy = handler; } };
+  const dialog = {
+    setAttribute() {}, showModal() { this.open = true; }, remove() { this.removed = true; },
+    addEventListener(type, handler) { handlers[type] = handler; },
+    querySelector(selector) {
+      return { input: field, h2: title, '[role="status"]': status, 'button[type="button"]': button }[selector];
+    }
+  };
+  const context = {
+    alert: value => alerts.push(value),
+    document: { createElement: () => dialog, body: { appendChild() {} } },
+    navigator: { clipboard: { writeText: async value => copied.push(value) } }
+  };
   vm.runInNewContext(match[0] + '\nglobalThis.show = showIssuedTemporaryPassword;', context);
   context.show({ message: 'fixture', temporaryPassword: marker });
-  assert.ok(alerts[0].includes(marker));
+  assert.ok(dialog.open && field.selected);
+  assert.ok(dialog.innerHTML.includes('readonly'));
+  assert.equal(dialog.innerHTML.includes(marker), false);
+  assert.equal(field.value, marker);
+  assert.equal(copied.length, 0);
+  await handlers.copy();
+  assert.deepEqual(copied, [marker]);
+  assert.equal(status.textContent, 'コピーしました。');
+  field.selected = false;
+  context.navigator.clipboard = undefined;
+  await handlers.copy();
+  assert.ok(field.focused && field.selected);
+  assert.match(status.textContent, /手動でコピー/);
+  handlers.close();
+  assert.equal(field.value, '');
+  assert.ok(dialog.removed);
   context.show({ message: 'legacy-response' });
-  assert.equal(alerts[1], 'legacy-response');
+  assert.deepEqual(alerts, ['legacy-response']);
   assert.equal(/localStorage|sessionStorage|console\.|fetch\(|axios\./.test(match[0]), false);
   for (const fn of ['handleCreateUser', 'resetUserPassword']) {
     assert.ok(new RegExp('async function ' + fn + '\\([^)]*\\)[\\s\\S]*?showIssuedTemporaryPassword\\(response.data\\)').test(source));
