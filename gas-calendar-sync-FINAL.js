@@ -26,7 +26,7 @@ const NOTION_TUTOR_DB_ID = '2f6c668b8d194ae3ba75f6acb5bb7ce2'; // Tutorデータ
 
 // 差分更新設定
 const INCREMENTAL_DAYS_BACK = 30; // 過去何日分を更新対象にするか（デフォルト: 30日）
-const INCREMENTAL_DAYS_FORWARD = 30; // 未来何日分を更新対象にするか（デフォルト: 30日）
+const INCREMENTAL_DAYS_FORWARD = 40; // 未来何日分を更新対象にするか（デフォルト: 40日）
 
 // ========== Notion API関連 ==========
 

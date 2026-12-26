@@ -12,7 +12,7 @@
    - メールアドレスを小文字に統一してカレンダー照合精度を向上
 
 2. **差分更新（incremental sync）**
-   - 過去30日〜未来30日の範囲を効率的に更新
+   - 過去30日〜未来40日の範囲を効率的に更新
    - 新規イベント追加、既存イベント更新、削除イベント検知
 
 3. **削除検知（有効化済み）**
@@ -60,7 +60,7 @@ const NOTION_TUTOR_API_TOKEN = 'YOUR_TOKEN_HERE'; // Notion API トークン
 const NOTION_TUTOR_DB_ID = '2f6c668b8d194ae3ba75f6acb5bb7ce2'; // TutorデータベースID
 
 const INCREMENTAL_DAYS_BACK = 30;    // 過去30日
-const INCREMENTAL_DAYS_FORWARD = 30; // 未来30日
+const INCREMENTAL_DAYS_FORWARD = 40; // 未来30日
 ```
 
 ### 5. 実行関数を選択
