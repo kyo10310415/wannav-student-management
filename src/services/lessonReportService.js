@@ -21,9 +21,9 @@ export const STUDENT_LESSON_PROGRESS_JOIN = `LEFT JOIN LATERAL (
  * 生徒ごとのレッスン進捗と欠席回数を計算
  * @returns {Promise<Object>} student_idをキーとした統計情報
  */
-export async function calculateStudentLessonStats() {
+export async function calculateStudentLessonStats(db = query) {
   try {
-    const result = await query(`SELECT student_id, ${LESSON_REPORT_STATS} FROM lesson_reports GROUP BY student_id`);
+    const result = await db(`SELECT student_id, ${LESSON_REPORT_STATS} FROM lesson_reports GROUP BY student_id`);
 
     // student_idをキーとしたマップに変換
     const statsMap = {};

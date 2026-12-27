@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: wannav-roster-check-20261228
+    runtime: node
+    plan: free
+    region: singapore
+    branch: codex/roster-check-20261228
+    autoDeployTrigger: 'off'
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: node scripts/roster-shadow.js
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromService:
+          type: web
+          name: wannav-student-management
+          envVarKey: DATABASE_URL
+      - key: GOOGLE_CREDENTIALS_JSON
+        fromService:
+          type: web
+          name: wannav-student-management
+          envVarKey: GOOGLE_CREDENTIALS_JSON
+      - key: GOOGLE_CACHE_SHEET_ID
+        fromService:
+          type: web
+          name: wannav-student-management
+          envVarKey: GOOGLE_CACHE_SHEET_ID
+      - key: GOOGLE_SHEET_ID
+        fromService:
+          type: web
+          name: wannav-student-management
+          envVarKey: GOOGLE_SHEET_ID
+      - key: ROSTER_DOCS_ORIGIN
+        value: https://oneloop-docs-cyui.onrender.com
+      - key: ROSTER_CUSTOMER_ORIGIN
+        value: https://oneloop-customer-management-ieu8.onrender.com
+      - key: WANNAV_CUSTOMER_READ_TOKEN
+        sync: false
+      - key: WANNAV_TUTOR_READ_TOKEN
+        sync: false
+      - key: STUDENT_IDS
+        sync: false
+      - key: TRAINING_IDS
+        sync: false
+      - key: GAS_DIGEST
+        sync: false
+      - key: SHADOW_UNTIL
+        sync: false

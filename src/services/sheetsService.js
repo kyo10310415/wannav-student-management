@@ -36,8 +36,7 @@ export function getSheets() {
       const auth = new google.auth.GoogleAuth({
         credentials,
         scopes: [
-          'https://www.googleapis.com/auth/spreadsheets.readonly',
-          'https://www.googleapis.com/auth/spreadsheets' // 書き込み権限も追加
+          'https://www.googleapis.com/auth/spreadsheets.readonly'
         ],
       });
 
