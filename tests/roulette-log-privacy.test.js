@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10,11 +11,12 @@ const failure = () => Object.assign(new Error(marker), { detail: marker, query: 
 async function fixture(query) {
   const logs = [], queries = [];
   let notifications = 0;
-  const deps = { Hono, getPool: () => ({ query: async (...args) => { queries.push(args); return query(...args); } }),
+  const deps = { studentProfileLinks, Hono, getPool: () => ({ query: async (...args) => { queries.push(args); return query(...args); } }),
     crypto: { randomBytes: size => { assert.equal(size, 32); return { toString: encoding => { assert.equal(encoding, 'hex'); return marker; } }; } },
     axios: { post: async () => { notifications++; throw new Error('Unexpected notification in isolated test'); } },
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])) };
   const source = (await readFile(new URL('../src/routes/roulette.js', import.meta.url), 'utf8'))
+    .replace("import { studentProfileLinks } from '../services/studentProfileLinks.js';", 'const { studentProfileLinks } = deps;')
     .replace("import { Hono } from 'hono';", 'const Hono = deps.Hono;')
     .replace("import { getPool } from '../db/connection.js';", 'const getPool = deps.getPool;')
     .replace("import crypto from 'crypto';", 'const crypto = deps.crypto;')

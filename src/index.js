@@ -1,4 +1,5 @@
 import {installVnetTalents} from './integrations/vnetTalents.js';
+import { installRosterExport } from './integrations/rosterExport.js';
 import 'dotenv/config';
 import { autoLessonReport } from './jobs/autoLessonReport.js';
 import { captureTutorMonthSnapshot } from './services/tutorMonthSnapshotService.js';
@@ -92,6 +93,7 @@ cron.schedule('*/5 * * * *', () => {
 
 const app = new Hono();
 installVnetTalents(app,{db:query});
+installRosterExport(app, { db: query });
 // First delivery at 10:00 JST, then catch late reservations / missed runs until midnight.
 cron.schedule('0 10-23 * * *', () => sendExtensionLessonReminders(), { timezone: 'Asia/Tokyo' });
 
@@ -230,6 +232,11 @@ console.log('Students & Tutors auto-sync: ENABLED (runs every hour)');
 cron.schedule('0 * * * *', async () => {
   console.log('Running students & tutors auto-sync...');
   try {
+    if (process.env.ROSTER_DIRECT_SYNC === 'true') {
+      const { syncDirectRoster } = await import('./services/directRoster.js');
+      console.log('Direct roster sync', await syncDirectRoster());
+      return;
+    }
     const [studentsRes, tutorsRes] = await Promise.all([
       internalFetch('/api/students/sync'),
       internalFetch('/api/tutors/sync')

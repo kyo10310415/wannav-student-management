@@ -4,12 +4,15 @@ import { query } from '../db/connection.js';
 import { extensionReviewService } from '../services/extensionReviewService.js';
 import { extensionReviewClient } from '../services/extensionReviewAI.js';
 import { fetchReviewNotion } from '../services/extensionReviewSources.js';
+import { readMigratedReview } from '../services/migrationReview.js';
 import { fetchReviewTranscript } from '../services/driveService.js';
-import { parseReviewUrl, reviewError, transcriptSpeakerLabels } from '../services/extensionReviewRules.js';
+import { parseReviewUrl, resolveReviewPage, reviewError, transcriptSpeakerLabels } from '../services/extensionReviewRules.js';
 
 export function createExtensionReviewRoutes({ db = query, service = extensionReviewService,
   enabled = () => process.env.EXTENSION_REVIEW_AI_ENABLED === 'true',
-  notion = fetchReviewNotion, docs = fetchReviewTranscript, ai = extensionReviewClient } = {}) {
+  notion = process.env.EXTENSION_REVIEW_SOURCE === 'internal'
+    ? (page, mapping) => readMigratedReview(db, page, mapping) : fetchReviewNotion,
+  docs = fetchReviewTranscript, ai = extensionReviewClient } = {}) {
   const app = new Hono();
   app.onError((error, c) => c.json({ success: false,
     error: error.safe ? error.message : '延長審査AI採点の処理に失敗しました' }, error.safe ? error.status : 500));
@@ -24,7 +27,8 @@ export function createExtensionReviewRoutes({ db = query, service = extensionRev
       if (user.role !== 'admin') return c.json({ success: false, error: '管理者のみ利用できます' }, 403);
       c.set('reviewUser', user);
       if (c.req.path.endsWith('/capabilities')) {
-        return c.json({ success: true, data: { enabled: enabled(), canAdmin: user.role === 'admin' } });
+        return c.json({ success: true, data: { enabled: enabled(), canAdmin: user.role === 'admin',
+          ...(process.env.EXTENSION_REVIEW_SOURCE === 'internal' ? { studentNumber: true } : {}) } });
       }
       if (!enabled()) return c.json({ success: false, error: '延長審査AI採点は無効です' }, 403);
       if (c.req.header('Content-Length') && Number(c.req.header('Content-Length')) > 1000000) return c.json({ success: false, error: '入力が大きすぎます' }, 413);
@@ -80,7 +84,7 @@ export function createExtensionReviewRoutes({ db = query, service = extensionRev
     const settings = await service.settings();
     checks.criteria = { ok: Boolean(settings.id && settings.config.criteria.trim()), data: { version: settings.id, registeredRounds: settings.config.scripts.map(s => Boolean(s.trim())) } };
     if (input.notionUrl) await check('notion', async () => {
-      const source = await notion(parseReviewUrl(input.notionUrl,'notion'), settings.config.mapping, undefined, { inspectBlocks: true });
+      const source = await notion(await resolveReviewPage(db, input.notionUrl), settings.config.mapping, undefined, { inspectBlocks: true });
       return { properties: source.propertySchema, blockHeadings: source.blockHeadings, availableFields: Object.fromEntries(Object.entries(source.profile).map(([key,value]) => [key,value !== null])) };
     });
     if (input.documentUrl) await check('docs', async () => {

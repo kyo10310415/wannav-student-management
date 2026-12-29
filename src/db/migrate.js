@@ -2,6 +2,7 @@ import { ADDITIONAL_LESSON_NOTICE_SCHEMA } from './additional-lesson-notice-sche
 import { getPool } from './connection.js';
 import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from './tutor-monthly-snapshot-schema.js';
 import { LESSON_REPORT_MISSION_SCHEMA } from './lesson-report-mission-schema.js';
+import { BOOKING_HANDOVER_SCHEMA, DROP_BOOKING_HANDOVER_SCHEMA } from './booking-handover-schema.js';
 
 const BOOKING_HISTORY_TRIGGER = `
       CREATE OR REPLACE FUNCTION log_tutor_booking_url_change()
@@ -1901,6 +1902,12 @@ const migrations = [
         DROP COLUMN IF EXISTS notice_message_id;
       DROP TABLE IF EXISTS additional_lesson_notice_start;
     `
+  },
+  {
+    version: 70,
+    name: 'booking_handover_months',
+    up: BOOKING_HANDOVER_SCHEMA,
+    down: DROP_BOOKING_HANDOVER_SCHEMA
   }
 ];
 

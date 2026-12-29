@@ -15,12 +15,8 @@ export async function readLearningActivity() {
   }
   // This connection never writes to the learning application. A missing account
   // must stay unknown, rather than being confused with an account with no views.
-  const { rows } = await learningPool.query(`SELECT ns.student_number AS student_id, MAX(up.last_watched_at) AS last_watched_at
-    FROM users u JOIN student_profiles sp ON sp.user_id = u.id
-    JOIN notion_students ns ON ns.notion_page_id = sp.notion_page_id
-    LEFT JOIN user_progress up ON up.user_id = u.id
-    WHERE u.role = '生徒' AND NULLIF(TRIM(ns.student_number), '') IS NOT NULL
-    GROUP BY ns.student_number HAVING COUNT(DISTINCT u.id) = 1`);
+  const { rows } = await learningPool.query(
+    'SELECT student_id, last_watched_at FROM public.wannav_learning_activity');
   return rows;
 }
 

@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -14,10 +15,11 @@ const post = data => ({ method: 'POST', headers: { 'Content-Type': 'application/
 let sequence = 0;
 async function fixture({ role = 'crew', query = async () => ({ rows: [record] }), notifyFail = false } = {}) {
   const logs = [], queries = [], notifications = [];
-  const deps = { Hono, query: async (...args) => { queries.push(args); return query(...args); },
+  const deps = { studentProfileLinks, Hono, query: async (...args) => { queries.push(args); return query(...args); },
     notifyHelperRequestCreated: async request => { notifications.push(request); if (notifyFail) throw failure(); },
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])) };
   const source = (await readFile(new URL('../src/routes/helper-requests.js', import.meta.url), 'utf8'))
+    .replace("import { studentProfileLinks } from '../services/studentProfileLinks.js';", 'const { studentProfileLinks } = deps;')
     .replace("import { Hono } from 'hono';", 'const { Hono } = deps;')
     .replace("import { query } from '../db/connection.js';", 'const { query } = deps;')
     .replace("import { notifyHelperRequestCreated } from '../services/helperNotificationService.js';", 'const { notifyHelperRequestCreated } = deps;');

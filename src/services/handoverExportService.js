@@ -15,7 +15,9 @@ export function buildHandoverExportLists(rows) {
   for (const category of ['引き継ぎ', '新規', 'PROプラン']) {
     if (values.length) values.push([]);
     sectionRows.push(values.length); values.push([category]);
-    headerRows.push(values.length); values.push(HANDOVER_EXPORT_HEADER);
+    headerRows.push(values.length); values.push(process.env.ROSTER_DIRECT_SYNC === 'true'
+      ? HANDOVER_EXPORT_HEADER.map(label => label === 'Notionリンク' ? '顧客管理リンク' : label)
+      : HANDOVER_EXPORT_HEADER);
     const members = rows.filter(s => s.type === category);
     if (!members.length) values.push(['該当なし']);
     for (const s of members) values.push([s.name || '', s.homeroom_tutor || '', s.handover_tutor_name || '',

@@ -7,11 +7,11 @@ import { installApiAccess } from '../src/security/apiAccess.js';
 const headers = { Authorization: 'Bearer ' + 'a'.repeat(64) };
 const integration = 'synthetic-integration-'.repeat(3);
 let sequence = 0;
-async function fixture(role = 'crew') {
+async function fixture(role = 'crew', env = {}) {
   const state = { queries: [], reads: 0 };
   const tutors = [1,2,3,4].map(id => ({ employee_id: 'E'+id, name: 'Synthetic', tutor_name: 'Synthetic', email: 'synthetic'+id+'@example.test' }));
   const read = value => async () => { state.reads++; return value; };
-  const deps = { Hono, process: { env: { GOOGLE_CACHE_SHEET_ID: 'synthetic-sheet' } }, console: { log(){}, warn(){}, error(){} },
+  const deps = { Hono, process: { env: { GOOGLE_CACHE_SHEET_ID: 'synthetic-sheet', ...env } }, console: { log(){}, warn(){}, error(){} },
     query: async (sql, params) => {
       state.queries.push({ sql, params });
       if (sql === 'SELECT employee_id, status FROM tutors') return { rows: [...tutors.map(({employee_id})=>({employee_id, status:'アクティブ'})), {employee_id:'OLD', status:'アクティブ'}] };
@@ -34,6 +34,26 @@ async function fixture(role = 'crew') {
   }
   return { app, state, dispatch };
 }
+test('direct mode blocks legacy imports even for internal requests', async () => {
+  const f = await fixture('admin', { ROSTER_DIRECT_SYNC: 'true' });
+  for (const path of ['/api/students/sync', '/api/tutors/sync']) {
+    assert.equal((await (await f.dispatch(path)).json()).backgroundOnly, true);
+    assert.equal((await (await f.app.request(path,{headers})).json()).backgroundOnly, true);
+  }
+  assert.equal(f.state.reads,0);
+  assert.equal(f.state.queries.length,0);
+});
+test('background mode skips page-load roster writes while allowing trusted scheduled sync', async () => {
+  const f = await fixture('admin', { ROSTER_BACKGROUND_ONLY: 'true' });
+  for (const path of ['/api/students/sync', '/api/tutors/sync']) {
+    assert.equal((await (await f.app.request(path, {headers})).json()).backgroundOnly, true);
+  }
+  assert.equal(f.state.reads,0);
+  assert.equal(f.state.queries.length,0);
+  for (const path of ['/api/students/sync', '/api/tutors/sync']) {
+    assert.ok((await (await f.dispatch(path)).json()).count > 0);
+  }
+});
 test('anonymous and crew GET/HEAD full sync stop before external reads and real route SQL', async () => {
   for (const path of ['/api/students/sync','/api/tutors/sync']) for (const method of ['GET','HEAD']) {
     const f=await fixture();

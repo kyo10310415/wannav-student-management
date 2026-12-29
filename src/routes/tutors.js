@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { query } from '../db/connection.js';
-import { fetchTutors } from '../services/notionService.js';
 import { fetchTutorsFromCache, fetchSatisfactionFromCache, getCacheSyncTime } from '../services/cacheService.js';
 import { aggregateNpsByMonth, aggregateSatisfactionByTutorMonth, getJstDateParts } from '../services/tutorSatisfactionService.js';
 import { getHistoricalTutorDenominators } from '../services/tutorSatisfactionHistoryService.js';
@@ -95,6 +94,10 @@ app.get('/', async (c) => {
  */
 app.get('/sync', async (c) => {
   try {
+    if (process.env.ROSTER_DIRECT_SYNC === 'true' ||
+        (process.env.ROSTER_BACKGROUND_ONLY === 'true' && !c.get('internalRequest'))) {
+      return c.json({ success: true, count: 0, errors: 0, backgroundOnly: true });
+    }
     const cacheSpreadsheetId = process.env.GOOGLE_CACHE_SHEET_ID || process.env.GOOGLE_SHEET_ID;
     
     if (!cacheSpreadsheetId) {

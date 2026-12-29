@@ -1,6 +1,7 @@
 // Isolated UI for extension review; existing pages and metrics are not modified.
 let extensionReviewFeatureEnabled = false;
 let erCapabilityToken = null;
+let erUseStudentNumber = false;
 let erCapabilityPromise = null;
 let erCapabilityExpires = 0;
 let erTab = 'run';
@@ -36,6 +37,7 @@ async function refreshExtensionReviewCapability() {
     if (capabilityToken !== sessionToken || erCapabilityToken !== capabilityToken) return false;
     const changed = extensionReviewFeatureEnabled !== data.enabled;
     extensionReviewFeatureEnabled = data.enabled;
+    erUseStudentNumber = data.studentNumber === true;
     if (changed) {
       const slot = document.getElementById('extension-review-nav');
       if (slot) slot.innerHTML = data.enabled ? '<button data-er-read-action="open-page" class="px-4 py-2 rounded-lg font-semibold bg-orange-600 text-white hover:bg-orange-700">延長審査AI採点</button>' : '';
@@ -48,7 +50,7 @@ function erOptions() { return '<option value="">実施Tutorを選択</option>' +
 function erInputFields() {
   return `<label class="block">審査回数<select id="er-round" class="border rounded p-2 w-full">${[1,2,3,4].map(n => `<option value="${n}">${n}回目</option>`).join('')}</select></label>
   <label class="block">実施Tutor<select id="er-tutor" class="border rounded p-2 w-full">${erOptions()}</select></label>
-  <label class="block">Notion生徒ページURL<input id="er-notion" type="url" class="border rounded p-2 w-full" placeholder="https://app.notion.com/p/..." /></label>
+  <label class="block">${erUseStudentNumber ? '学籍番号' : 'Notion生徒ページURL'}<input id="er-notion" type="${erUseStudentNumber ? 'text' : 'url'}" class="border rounded p-2 w-full" placeholder="${erUseStudentNumber ? '学籍番号を入力' : 'https://app.notion.com/p/...'}" /></label>
   <label class="block">GoogleドキュメントURL<input id="er-doc" type="url" class="border rounded p-2 w-full" placeholder="https://docs.google.com/document/d/.../edit" /></label>`;
 }
 async function renderExtensionReviewPage() {
@@ -138,7 +140,7 @@ async function erSaveEdit() {
 async function erOpenResult(id) {
   try {
     erResult = await erRequest(`/results/${encodeURIComponent(id)}`);
-    erLastInput = { round: erResult.round, tutorId: erResult.tutor_id, notionUrl: `https://app.notion.com/p/${erResult.notion_page_id.replaceAll('-','')}`, documentUrl: `https://docs.google.com/document/d/${erResult.document_id}/edit` };
+    erLastInput = { round: erResult.round, tutorId: erResult.tutor_id, notionUrl: erUseStudentNumber ? erResult.student_id : `https://app.notion.com/p/${erResult.notion_page_id.replaceAll('-','')}`, documentUrl: `https://docs.google.com/document/d/${erResult.document_id}/edit` };
     erTab = 'result'; await renderExtensionReviewPage();
   } catch (error) { showNotification(error.response?.data?.error || '結果取得に失敗しました','error'); }
 }
@@ -176,7 +178,7 @@ async function erRenderSettings(version) {
   document.getElementById('er-panel').innerHTML = `<h2 class="font-bold">基準v${erEscape(erSettings.id || '未登録')}</h2><select data-er-settings-version class="border rounded p-2"><option value="">最新バージョン</option>${versions.map(v => `<option value="${v.id}">v${v.id} ${erEscape(v.created_at)}</option>`).join('')}</select><p class="text-sm">過去バージョンを選択して参照・コピーできます。保存は常に新しいバージョンを作り、過去の採点結果を変更しません。</p>
     ${area('er-criteria','Tutorのトーク内容の採点基準',config.criteria)}${config.scripts.map((s,i) => area(`er-script-${i}`,`${i+1}回目延長審査スクリプト`,s)).join('')}
     ${area('er-template','出力テンプレート（空欄で延長審査採点・トークスクリプト・人物像・要因分析を区切り線付きで出力。カスタム時は{{grading}} {{script}} {{profile}} {{factors}}すべてを使用）',config.template)}
-    ${area('er-mapping','Notion項目マッピング(JSON)：streams / age / companyReasons / expenseConsent / classification',JSON.stringify(config.mapping,null,2))}
+    ${area('er-mapping','生徒情報の項目マッピング(JSON)：streams / age / companyReasons / expenseConsent / classification',JSON.stringify(config.mapping,null,2))}
     <button data-er-read-action="apply-mapping" class="border rounded p-2">CSVに合わせた標準マッピングを入力</button>
     <p class="text-sm">年齢は「生年月日」から採点当日（日本時間）の満年齢を計算します。空欄・不正日付は不明になります。ボタンで入力した後、新しいバージョンとして保存してください。</p>
     <p class="text-sm">例：{"streams":{"source":"property","name":"実際のプロパティ名"}}。本文の見出しはsourceをblockに指定。企業理由は複数選択・リレーション・箇条書き・件数のみ数え、自由文を推測で分割しません。実際の名前・型はAPI接続診断で確認してください。</p>

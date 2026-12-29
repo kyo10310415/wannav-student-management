@@ -10,6 +10,12 @@ import {
 
 const app = new Hono();
 
+async function loadExtensionResults(sheetId) {
+  if (process.env.ROSTER_DIRECT_SYNC !== 'true') return fetchExtensionResultsFromCache(sheetId);
+  const { rows } = await getPool().query('SELECT student_id, result FROM roster_extension_results');
+  return Object.fromEntries(rows.map(r => [r.student_id, r.result]));
+}
+
 // Cache for survey response counts (1 hour for faster updates)
 let surveyResponseCache = null;
 let surveyResponseCacheTime = null;
@@ -325,9 +331,9 @@ app.get('/debug/:studentId', async (c) => {
     const cacheSpreadsheetId = process.env.GOOGLE_CACHE_SHEET_ID || process.env.GOOGLE_SHEET_ID;
     let extensionResultsFromCache = {};
     
-    if (cacheSpreadsheetId) {
+    if (cacheSpreadsheetId || process.env.ROSTER_DIRECT_SYNC === 'true') {
       try {
-        extensionResultsFromCache = await fetchExtensionResultsFromCache(cacheSpreadsheetId);
+        extensionResultsFromCache = await loadExtensionResults(cacheSpreadsheetId);
       } catch (error) {
         console.error('[Survey Debug] Failed to load extension results from cache:');
       }
@@ -598,9 +604,9 @@ app.get('/stats-all', async (c) => {
     const cacheSpreadsheetId = process.env.GOOGLE_CACHE_SHEET_ID || process.env.GOOGLE_SHEET_ID;
     let extensionResultsFromCache = {};
     
-    if (cacheSpreadsheetId) {
+    if (cacheSpreadsheetId || process.env.ROSTER_DIRECT_SYNC === 'true') {
       try {
-        extensionResultsFromCache = await fetchExtensionResultsFromCache(cacheSpreadsheetId);
+        extensionResultsFromCache = await loadExtensionResults(cacheSpreadsheetId);
         console.log(`[Survey] Extension results loaded from cache: ${Object.keys(extensionResultsFromCache).length} students`);
       } catch (error) {
         console.error('[Survey] Failed to load extension results from cache:');

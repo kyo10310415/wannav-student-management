@@ -1,25 +1,41 @@
-const SELECT_RECIPIENTS = `
+function selectRecipients(byMonth) {
+  const route = byMonth ? `
+    LEFT JOIN LATERAL (
+      SELECT r.tutor_name, r.user_id, r.effective_month, r.notion_name
+      FROM booking_handover_routes r
+      WHERE r.student_id = s.student_id AND r.effective_month <= $1::date
+      ORDER BY r.effective_month DESC LIMIT 1
+    ) destination ON TRUE` : '';
+  const userMatch = `EXISTS (
+      SELECT 1 FROM tutors t
+      WHERE t.notion_name = s.homeroom_tutor AND LOWER(t.email) = LOWER(u.email)
+    )`;
+  // A missing or disabled recipient must not fall back to the previous Tutor.
+  const account = byMonth ? `CASE WHEN destination.effective_month IS NOT NULL THEN
+      u.id = destination.user_id AND (destination.effective_month = $1::date OR
+        destination.notion_name = s.homeroom_tutor)
+    ELSE ${userMatch} END` : userMatch;
+  return `
   WITH reservation_counts AS (
     SELECT student_id, COUNT(*)::int AS reservation_count
     FROM lessons
     WHERE lesson_date >= $1::date AND lesson_date < $2::date
     GROUP BY student_id
   )
-  SELECT s.student_id, s.name, s.contract_plan, s.homeroom_tutor,
+  SELECT s.student_id, s.name, s.contract_plan,
+         ${byMonth ? 'COALESCE(destination.tutor_name, s.homeroom_tutor)' : 's.homeroom_tutor'} AS homeroom_tutor,
          booking_user.booking_user_id, booking_user.funnel_regular_booking_url,
          booking_user.funnel_pro_booking_url,
          COALESCE(reservations.reservation_count, 0) AS reservation_count
   FROM students s
+  ${route}
   LEFT JOIN reservation_counts reservations ON reservations.student_id = s.student_id
   LEFT JOIN LATERAL (
     SELECT CASE WHEN COUNT(*) = 1 THEN MIN(u.id) END AS booking_user_id,
            MIN(u.funnel_regular_booking_url) AS funnel_regular_booking_url,
            MIN(u.funnel_pro_booking_url) AS funnel_pro_booking_url
     FROM users u
-    WHERE EXISTS (
-      SELECT 1 FROM tutors t
-      WHERE t.notion_name = s.homeroom_tutor AND LOWER(t.email) = LOWER(u.email)
-    )
+    WHERE ${account}
   ) booking_user ON TRUE
   WHERE s.status = 'アクティブ'
     AND BTRIM(s.contract_plan, ' 　' || CHR(9) || CHR(10) || CHR(13))
@@ -29,14 +45,33 @@ const SELECT_RECIPIENTS = `
       WHERE ha.student_id = s.student_id
         AND BTRIM(ha.handover_tutor_name, ' 　' || CHR(9) || CHR(10) || CHR(13)) <> ''
     ))
-    AND ($1::date IS NULL OR COALESCE(reservations.reservation_count, 0) < 2)
+    ${byMonth ? 'AND (NOT $3::boolean OR destination.effective_month IS DISTINCT FROM $1::date)' : ''}
+    AND ($2::date IS NULL OR COALESCE(reservations.reservation_count, 0) < 2)
 `;
+}
 
-export async function getBookingNotificationStudents(db, month, { excludeHandovers }) {
-  const { rows } = await db(SELECT_RECIPIENTS, [
-    month?.startDate ?? null, month?.endDate ?? null, excludeHandovers
+// A manual hold survives timetable resets, roster updates and URL registration.
+export function notificationHolds() {
+  let ids;
+  try {
+    ids = JSON.parse(process.env.BOOKING_NOTIFICATION_HOLDS);
+  } catch {
+    throw Error('Missing or invalid BOOKING_NOTIFICATION_HOLDS');
+  }
+  if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(id))) {
+    throw Error('Invalid BOOKING_NOTIFICATION_HOLDS');
+  }
+  return new Set(ids);
+}
+
+export async function getBookingNotificationStudents(db, month, { excludeHandovers, targetMonth = month }) {
+  const byMonth = process.env.BOOKING_HANDOVER_BY_MONTH === 'true';
+  const holds = byMonth ? notificationHolds() : null;
+  if (byMonth && !targetMonth?.startDate) throw Error('Target month required for handover routing');
+  const { rows } = await db(selectRecipients(byMonth), [
+    (byMonth ? targetMonth : month)?.startDate ?? null, month?.endDate ?? null, excludeHandovers
   ]);
-  return rows;
+  return holds ? rows.filter(row => !holds.has(row.student_id.trim().toUpperCase())) : rows;
 }
 
 export function getBookingMonth(year, month, offset) {

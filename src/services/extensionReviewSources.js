@@ -1,4 +1,3 @@
-import { getStudentNotionReadClient } from './notionService.js';
 import { DEFAULT_REVIEW_MAPPING, PROFILE_KEYS, reviewError } from './extensionReviewRules.js';
 
 export function ageFromBirthDate(value, now = new Date()) {
@@ -37,7 +36,8 @@ export function reviewPropertyValue(property) {
   }
 }
 
-export async function fetchReviewNotion(pageId, mapping, notion = getStudentNotionReadClient(), { inspectBlocks = false, now = new Date() } = {}) {
+export async function fetchReviewNotion(pageId, mapping, notion, { inspectBlocks = false, now = new Date() } = {}) {
+  notion ??= (await import('./notionService.js')).getStudentNotionReadClient();
   if (!mapping || Object.keys(mapping).length === 0) mapping = DEFAULT_REVIEW_MAPPING;
   try {
     let requests = 0;

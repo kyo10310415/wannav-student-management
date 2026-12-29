@@ -1,3 +1,5 @@
+import { studentProfileLinks } from '../services/studentProfileLinks.js';
+import { customerIdFromUrl } from '../services/internalRoster.js';
 import axios from 'axios';
 import { query } from '../db/connection.js';
 import { fetchMonthlyExtensionTargets } from '../services/extensionTargetsService.js';
@@ -12,16 +14,19 @@ export function reminderPayload(s, kind, round) {
   let notion = '未設定';
   try {
     const url = new URL(s.notion_url);
-    if (url.protocol === 'https:' && ['notion.so', 'www.notion.so', 'app.notion.com', 'www.notion.com'].includes(url.hostname)
+    if (s.customer_link_mode) {
+      customerIdFromUrl(process.env.ROSTER_CUSTOMER_ORIGIN, s.notion_url);
+      notion = url.href;
+    } else if (url.protocol === 'https:' && ['notion.so', 'www.notion.so', 'app.notion.com', 'www.notion.com'].includes(url.hostname)
       && !url.username && !url.password && url.href.length <= 1024) notion = url.href;
   } catch { /* Missing URLs do not suppress reminders. */ }
-  if (notion === '未設定' && /^[a-f0-9-]{32,36}$/i.test(s.notion_page_id || '')) notion = `https://www.notion.so/${s.notion_page_id.replaceAll('-', '')}`;
+  if (!s.customer_link_mode && notion === '未設定' && /^[a-f0-9-]{32,36}$/i.test(s.notion_page_id || '')) notion = `https://www.notion.so/${s.notion_page_id.replaceAll('-', '')}`;
   const label = kind === 'examination' ? '延長審査' : 'ヒアリング';
   return { content: `<@${s.discord_user_id}> 本日のレッスン対象者をご確認ください。`,
     allowed_mentions: { parse: [], users: [s.discord_user_id] },
     embeds: [{ title: `今月の${label}対象（${round}回目）`, fields: [
       { name: '生徒名', value: String(s.name || '未登録').slice(0, 255) },
-      { name: '学籍番号', value: s.student_id }, { name: 'Notionリンク', value: notion },
+      { name: '学籍番号', value: s.student_id }, { name: s.customer_link_mode ? '顧客管理リンク' : 'Notionリンク', value: notion },
       { name: '対象', value: label, inline: true }, { name: '回数', value: `${round}回目`, inline: true },
     ] }] };
 }
@@ -51,7 +56,7 @@ export function createExtensionLessonReminder({ db = query, targets = fetchMonth
       if (response.month !== date.slice(0, 7)) throw new Error('Target month mismatch');
       const targetsById = new Map(response.data.map(r => [r.studentId, r]));
       const assignments = new Map();
-      for (const row of rows) assignments.set(row.student_id, [...(assignments.get(row.student_id) || []), row]);
+      for (const row of await studentProfileLinks(rows, db)) assignments.set(row.student_id, [...(assignments.get(row.student_id) || []), row]);
       for (const matches of assignments.values()) {
         // Ambiguous assignments must never route a message to the wrong Tutor.
         if (matches.length !== 1) continue;

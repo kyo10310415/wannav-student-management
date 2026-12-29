@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ const rawError = () => Object.assign(new Error(marker), { config: { url: marker,
 let sequence = 0;
 async function fixture(overrides = {}) {
   const logs = [], queries = [], googleCalls = [];
-  const deps = { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments: Object.assign(async () => ({ success: true, data: [] }), { clear() {} }),
+  const deps = { studentProfileLinks, classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments: Object.assign(async () => ({ success: true, data: [] }), { clear() {} }),
     query: async (...args) => { queries.push(args); return { rows: [], rowCount: 0 }; },
     process: { env: { GOOGLE_CREDENTIALS_JSON: '{}', HANDOVER_EXPORT_SHEET_ID: marker } },
     google: { auth: { GoogleAuth: class { constructor(options) { googleCalls.push(['auth', options]); } async getClient() { return 'synthetic-auth'; } } },
@@ -25,7 +26,7 @@ async function fixture(overrides = {}) {
   const key = 'handoverPrivacyFixture' + sequence++;
   globalThis[key] = deps;
   try {
-    const prefix = `const { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, query, google, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments, process, console } = globalThis[${JSON.stringify(key)}];\n`;
+    const prefix = `const { studentProfileLinks, classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER, Hono, query, google, getNewAssignmentMonthWindow, isValidNewAssignmentMonth, STUDENT_LESSON_PROGRESS_JOIN, loadProAssignments, process, console } = globalThis[${JSON.stringify(key)}];\n`;
     const app = (await import(`data:text/javascript;base64,${Buffer.from(prefix + source).toString('base64')}`)).default;
     return { app, logs, queries, googleCalls };
   } finally { delete globalThis[key]; }
@@ -54,7 +55,8 @@ test('assignment upsert and reset preserve update parameters and successful coun
   const f = await fixture({ query: async (...args) => { calls.push(args); return { rows: [row], rowCount: 3 }; } });
   for (const name of [marker, '']) {
     const response = await f.app.request('/students/' + marker + '/assignment', json({ handover_tutor_name: name }, 'PUT'));
-    assert.deepEqual(await response.json(), { success: true, data: row }); assert.deepEqual(calls.at(-1)[1], [marker, name || null]);
+    assert.deepEqual(await response.json(), { success: true, data: row });
+    assert.deepEqual(calls.at(-1)[1], [marker, name || null, getNewAssignmentMonthWindow('next').startDate]);
   }
   assert.deepEqual(await (await f.app.request('/reset', json({}))).json(), { success: true, cleared: 3 });
   assert.match(calls.at(-1)[0], /WHERE handover_tutor_name IS NOT NULL/); safe(f);

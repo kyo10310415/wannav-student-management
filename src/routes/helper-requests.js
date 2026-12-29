@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../services/studentProfileLinks.js';
 import { Hono } from 'hono';
 import { query } from '../db/connection.js';
 import { notifyHelperRequestCreated } from '../services/helperNotificationService.js';
@@ -67,7 +68,7 @@ app.get('/', async (c) => {
       ORDER BY hr.created_at DESC
     `);
     
-    return c.json({ success: true, data: result.rows });
+    return c.json({ success: true, data: await studentProfileLinks(result.rows, query) });
   } catch (error) {
     console.error('Error fetching helper requests:');
     return c.json({ success: false, error: 'Helper request operation failed' }, 500);
@@ -94,7 +95,7 @@ app.get('/:id', async (c) => {
       return c.json({ success: false, error: 'Helper request not found' }, 404);
     }
     
-    return c.json({ success: true, data: result.rows[0] });
+    return c.json({ success: true, data: (await studentProfileLinks(result.rows, query))[0] });
   } catch (error) {
     console.error('Error fetching helper request:');
     return c.json({ success: false, error: 'Helper request operation failed' }, 500);
@@ -125,7 +126,7 @@ app.post('/', async (c) => {
       data.lesson_time,
       data.student_id,
       data.student_name,
-      data.notion_url,
+      process.env.ROSTER_DIRECT_SYNC === 'true' ? null : data.notion_url,
       data.requesting_tutor_id,
       data.requesting_tutor_name,
       data.lesson_progress,
@@ -142,9 +143,10 @@ app.post('/', async (c) => {
     `, [data.requesting_tutor_id]);
     
     // Send Discord notification
-    await notifyHelperRequestCreated(result.rows[0]);
+    const [created] = await studentProfileLinks(result.rows, query);
+    await notifyHelperRequestCreated(created);
     
-    return c.json({ success: true, data: result.rows[0] });
+    return c.json({ success: true, data: created });
   } catch (error) {
     console.error('Error creating helper request:');
     return c.json({ success: false, error: 'Helper request operation failed' }, 500);
@@ -208,7 +210,7 @@ app.post('/:id/accept', async (c) => {
     
     // Note: Discord notification for acceptance removed as per user request
     
-    return c.json({ success: true, data: result.rows[0] });
+    return c.json({ success: true, data: (await studentProfileLinks(result.rows, query))[0] });
   } catch (error) {
     console.error('Error accepting helper request:');
     return c.json({ success: false, error: 'Helper request operation failed' }, 500);

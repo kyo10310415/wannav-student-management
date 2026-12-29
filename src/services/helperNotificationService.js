@@ -99,8 +99,8 @@ export async function notifyHelperRequestCreated(request) {
     
     // Add Notion page URL
     embed.fields.push({
-      name: 'Notionページ',
-      value: request.notion_url,
+      name: request.customer_link_mode ? '顧客管理' : 'Notionページ',
+      value: request.notion_url || '未設定',
       inline: false
     });
 
@@ -178,8 +178,8 @@ export async function notifyHelperRequestAccepted(request) {
           inline: false
         },
         {
-          name: '🔗 Notionページ',
-          value: request.notion_url,
+          name: request.customer_link_mode ? '🔗 顧客管理' : '🔗 Notionページ',
+          value: request.notion_url || '未設定',
           inline: false
         }
       ],

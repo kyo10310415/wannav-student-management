@@ -504,7 +504,8 @@ async function loadInitialData() {
     students = studentsRes.data.data;
     tutors = tutorsRes.data.data;
     
-    // Cache Notion URLs for students
+    // Drop stale links when the student's profile becomes unavailable.
+    cachedNotionUrls = Object.create(null);
     students.forEach(student => {
       if (student.notion_url) {
         cachedNotionUrls[student.student_id] = student.notion_url;
@@ -1910,7 +1911,7 @@ function renderStudentRows() {
     
     // Use pre-fetched Notion URL from cache (or generate from page ID as fallback)
     const notionUrl = studentDisplayLink(student.notion_url ||
-      (student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
+      (!student.customer_link_mode && student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
     
     // Discord URL from Discord destination spreadsheet
     const discordUrl = studentDisplayLink(student.discord_url);
@@ -1989,7 +1990,7 @@ function renderStudentRows() {
         </td>
         <td class="px-3 py-3 whitespace-nowrap text-center">
           <div class="flex gap-2 justify-center">
-            ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="Notionページを開く"><i class="fas fa-file-alt text-lg"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-lg"></i></span>'}
+            ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="${student.customer_link_mode ? '顧客管理' : 'Notion'}ページを開く"><i class="fas fa-file-alt text-lg"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-lg"></i></span>'}
             ${discordUrl ? `<a href="${discordUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-indigo-600 transition" title="Discordを開く"><i class="fab fa-discord text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-discord text-lg"></i></span>'}
             ${youtubeUrl ? `<a href="${youtubeUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-red-600 transition" title="YouTubeチャンネルを開く"><i class="fab fa-youtube text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-youtube text-lg"></i></span>'}
             ${xUrl ? `<a href="${xUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-black transition" title="X (Twitter)アカウントを開く"><i class="fab fa-twitter text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-twitter text-lg"></i></span>'}
@@ -3149,7 +3150,7 @@ function renderStudentRowsSimple() {
   return filtered.map(student => {
     // Use pre-fetched Notion URL from cache (or generate from page ID as fallback)
     const notionUrl = studentDisplayLink(student.notion_url ||
-      (student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
+      (!student.customer_link_mode && student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
     
     // Discord URL from Discord destination spreadsheet
     const discordUrl = studentDisplayLink(student.discord_url);
@@ -3215,7 +3216,7 @@ function renderStudentRowsSimple() {
           <div>
             <div class="text-xs text-gray-500">リンク</div>
             <div class="flex gap-1">
-              ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="Notion"><i class="fas fa-file-alt text-sm"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-sm"></i></span>'}
+              ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="${student.customer_link_mode ? '顧客管理' : 'Notion'}"><i class="fas fa-file-alt text-sm"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-sm"></i></span>'}
               ${discordUrl ? `<a href="${discordUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-indigo-600 transition" title="Discord"><i class="fab fa-discord text-sm"></i></a>` : '<span class="text-gray-300"><i class="fab fa-discord text-sm"></i></span>'}
               ${youtubeUrl ? `<a href="${youtubeUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-red-600 transition" title="YouTube"><i class="fab fa-youtube text-sm"></i></a>` : '<span class="text-gray-300"><i class="fab fa-youtube text-sm"></i></span>'}
               ${xUrl ? `<a href="${xUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-black transition" title="X"><i class="fab fa-twitter text-sm"></i></a>` : '<span class="text-gray-300"><i class="fab fa-twitter text-sm"></i></span>'}
@@ -5695,7 +5696,7 @@ function renderTodayStudentRows(dayStudents, displayDate, monthlyExtensionTarget
   return dayStudents.map(student => {
     // Use pre-fetched Notion URL from cache
     const notionUrl = studentDisplayLink(student.notion_url ||
-      (student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
+      (!student.customer_link_mode && student.notion_page_id ? `https://www.notion.so/${student.notion_page_id.replace(/-/g, '')}` : null));
     
     // Discord URL
     const discordUrl = studentDisplayLink(student.discord_url);
@@ -5765,7 +5766,7 @@ function renderTodayStudentRows(dayStudents, displayDate, monthlyExtensionTarget
         </td>
         <td class="px-3 py-3 whitespace-nowrap text-center">
           <div class="flex gap-2 justify-center">
-            ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="Notionページを開く"><i class="fas fa-file-alt text-lg"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-lg"></i></span>'}
+            ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-blue-600 transition" title="${student.customer_link_mode ? '顧客管理' : 'Notion'}ページを開く"><i class="fas fa-file-alt text-lg"></i></a>` : '<span class="text-gray-300"><i class="fas fa-file-alt text-lg"></i></span>'}
             ${discordUrl ? `<a href="${discordUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-indigo-600 transition" title="Discordを開く"><i class="fab fa-discord text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-discord text-lg"></i></span>'}
             ${youtubeUrl ? `<a href="${youtubeUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-red-600 transition" title="YouTubeチャンネルを開く"><i class="fab fa-youtube text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-youtube text-lg"></i></span>'}
             ${xUrl ? `<a href="${xUrl}" target="_blank" rel="noopener noreferrer" class="text-gray-600 hover:text-black transition" title="X (Twitter)アカウントを開く"><i class="fab fa-twitter text-lg"></i></a>` : '<span class="text-gray-300"><i class="fab fa-twitter text-lg"></i></span>'}
@@ -6319,7 +6320,7 @@ function displayLessonsList(lessons) {
   }
   
   listContainer.innerHTML = lessons.map(student => {
-    const notionUrl = cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
+    const notionUrl = student.customer_link_mode ? student.notion_url : cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
     return `
       <div class="lesson-item p-4 border-b border-gray-200 hover:bg-gray-50 cursor-pointer transition"
         data-helper-prepare-action="select" data-helper-student-id="${escapeHtml(student.student_id).replace(/"/g, '&quot;')}">
@@ -6331,10 +6332,10 @@ function displayLessonsList(lessons) {
             <div class="text-sm text-gray-600">レッスン進捗: ${student.lesson_progress === 'Proプラン' ? 'Proプラン' : (student.lesson_progress ? `${student.lesson_progress}回` : '0回')}</div>
           </div>
           <div class="flex gap-2">
-            <a href="${escapeHtml(notionUrl).replace(/"/g, '&quot;')}" target="_blank" data-helper-prepare-link
+            ${notionUrl ? `<a href="${escapeHtml(notionUrl).replace(/"/g, '&quot;')}" target="_blank" data-helper-prepare-link
               class="text-blue-600 hover:text-blue-800">
               <i class="fas fa-external-link-alt"></i>
-            </a>
+            </a>` : ''}
           </div>
         </div>
       </div>
@@ -6382,7 +6383,7 @@ function selectLesson(studentId) {
 // Show helper request form (Step 2: Reason, Notes, Deadline)
 function showHelperRequestForm() {
   const student = helperRequestData.selectedLesson;
-  const notionUrl = cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
+  const notionUrl = student.customer_link_mode ? student.notion_url : cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
   
   const modal = document.getElementById('helper-request-modal');
   modal.innerHTML = `
@@ -6494,7 +6495,7 @@ function showHelperRequestConfirmation() {
   const formattedTime = `${parseInt(hours)}時～`;
   
   const student = helperRequestData.selectedLesson;
-  const notionUrl = cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
+  const notionUrl = student.customer_link_mode ? student.notion_url : cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
   const formattedDeadline = new Date(deadline).toLocaleString('ja-JP');
   
   const modal = document.getElementById('helper-request-modal');
@@ -6535,10 +6536,10 @@ function showHelperRequestConfirmation() {
           </div>
           
           <div>
-            <p class="text-sm text-gray-600">NotionページURL</p>
-            <a href="${escapeHtml(notionUrl).replace(/"/g, '&quot;')}" target="_blank" class="text-blue-600 hover:underline break-all">
+            <p class="text-sm text-gray-600">${student.customer_link_mode ? '顧客管理' : 'Notion'}ページURL</p>
+            ${notionUrl ? `<a href="${escapeHtml(notionUrl).replace(/"/g, '&quot;')}" target="_blank" class="text-blue-600 hover:underline break-all">
               ${escapeHtml(notionUrl)}
-            </a>
+            </a>` : '未設定'}
           </div>
           
           <div class="grid grid-cols-2 gap-4">
@@ -6615,7 +6616,7 @@ async function submitHelperRequest() {
     studentFields.every((key, index) => student[key] === studentValues[index]);
   const key = JSON.stringify([userId, student.student_id, draft.selectedDate]);
   if (helperPendingCreations.has(key)) return;
-  const notionUrl = cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
+  const notionUrl = student.customer_link_mode ? student.notion_url : cachedNotionUrls[student.student_id] || `https://www.notion.so/${student.page_id?.replace(/-/g, '')}`;
   
   // Find requesting tutor from tutors array
   const requestingTutor = tutors.find(t => t.notion_name === student.homeroom_tutor);
@@ -7030,8 +7031,8 @@ function renderHelperRequestsList() {
         
         <div class="flex gap-2 mt-4">
           ${notionUrl ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition text-sm">
-            <i class="fas fa-external-link-alt mr-2"></i>Notionで開く
-          </a>` : '<span class="text-gray-400 text-sm">Notionリンクなし</span>'}
+            <i class="fas fa-external-link-alt mr-2"></i>${request.customer_link_mode ? '顧客管理' : 'Notion'}で開く
+          </a>` : '<span class="text-gray-400 text-sm">リンクなし</span>'}
           ${validId && request.status === 'pending' && !isExpired ? `
           <button onclick="acceptHelperRequest(${requestId})" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition text-sm">
             <i class="fas fa-check mr-2"></i>この依頼を受諾する
@@ -15193,7 +15194,7 @@ function renderRouletteTable(tab, data) {
           ${row.notionUrl ? `
             <a href="${row.notionUrl}" target="_blank" rel="noopener noreferrer" 
                class="inline-flex items-center px-3 py-1 bg-gray-800 text-white text-xs font-semibold rounded hover:bg-gray-900 transition">
-              <i class="fas fa-file-alt mr-1"></i>Notion
+              <i class="fas fa-file-alt mr-1"></i>${row.customer_link_mode ? '顧客管理' : 'Notion'}
             </a>
           ` : '<span class="text-gray-400 text-xs">-</span>'}
         </td>
@@ -18080,8 +18081,8 @@ function _renderHandoverRows(overrideData, view = 'handover') {
     const notionUrl = studentDisplayLink(s.notion_url);
     const discordUrl = studentDisplayLink(s.discord_url);
     const notionLink  = notionUrl
-      ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline mr-2" title="Notion"><i class="fas fa-external-link-alt"></i> Notion</a>`
-      : `<span class="text-gray-300 mr-2">Notion</span>`;
+      ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline mr-2" title="${s.customer_link_mode ? '顧客管理' : 'Notion'}"><i class="fas fa-external-link-alt"></i> ${s.customer_link_mode ? '顧客管理' : 'Notion'}</a>`
+      : `<span class="text-gray-300 mr-2">${s.customer_link_mode ? '顧客管理' : 'Notion'}</span>`;
     const discordLink = discordUrl
       ? `<a href="${discordUrl}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline" title="Discord"><i class="fab fa-discord"></i> Discord</a>`
       : `<span class="text-gray-300">Discord</span>`;
@@ -18153,7 +18154,7 @@ function handoverEntryStudent(control) {
 function handleHandoverEntryClick(event) {
   const control = event.target?.closest?.('button[data-handover-entry="copy"]');
   const student = handoverEntryStudent(control);
-  if (student) return handoverCopyInfo(student.name || '', student.notion_url || '', student.discord_url || '');
+  if (student) return handoverCopyInfo(student.name || '', student.notion_url || '', student.discord_url || '', student.customer_link_mode);
 }
 function handleHandoverEntryChange(event) {
   const control = event.target?.closest?.('select[data-handover-entry="assignment"]');
@@ -18168,10 +18169,10 @@ function handleHandoverEntryChange(event) {
 document.addEventListener('click', handleHandoverEntryClick);
 document.addEventListener('change', handleHandoverEntryChange);
 
-function handoverCopyInfo(name, notionUrl, discordUrl) {
+function handoverCopyInfo(name, notionUrl, discordUrl, customerMode = false) {
   const lines = [
     `生徒名：${name ? name + '様' : ''}`,
-    `Notionリンク：${notionUrl || ''}`,
+    `${customerMode ? '顧客管理' : 'Notion'}リンク：${notionUrl || ''}`,
     `Discordリンク：${discordUrl || ''}`,
   ];
   const text = lines.join('\n');
@@ -18545,8 +18546,8 @@ function _renderNewAssignRows() {
     const notionUrl = studentDisplayLink(s.notion_url);
     const discordUrl = studentDisplayLink(s.discord_url);
     const notionLink  = notionUrl
-      ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline mr-2" title="Notion"><i class="fas fa-external-link-alt"></i> Notion</a>`
-      : `<span class="text-gray-300 mr-2">Notion</span>`;
+      ? `<a href="${notionUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline mr-2" title="${s.customer_link_mode ? '顧客管理' : 'Notion'}"><i class="fas fa-external-link-alt"></i> ${s.customer_link_mode ? '顧客管理' : 'Notion'}</a>`
+      : `<span class="text-gray-300 mr-2">${s.customer_link_mode ? '顧客管理' : 'Notion'}</span>`;
     const discordLink = discordUrl
       ? `<a href="${discordUrl}" target="_blank" rel="noopener noreferrer" class="text-indigo-600 hover:underline" title="Discord"><i class="fab fa-discord"></i> Discord</a>`
       : `<span class="text-gray-300">Discord</span>`;
@@ -18635,7 +18636,8 @@ async function saveHandoverAssignment(studentId, tutorName, view, control) {
   if (control) control.disabled = true;
   try {
     const res = await axios.put(`${API_BASE}/api/handover/students/${encodeURIComponent(studentId)}/assignment`,
-      { handover_tutor_name: tutorName || null }, { headers: { Authorization: `Bearer ${token}` } });
+      { handover_tutor_name: tutorName || null, assignment_month: view === 'new' ? month : 'next' },
+      { headers: { Authorization: `Bearer ${token}` } });
     if (!current()) return;
     if (!res.data.success) throw new Error('Assignment rejected');
     student.handover_tutor_name = tutorName || '';

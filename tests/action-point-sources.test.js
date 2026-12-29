@@ -26,7 +26,7 @@ test('learning DB is optional, bounded, read-only, and uses the canonical studen
   const f = await sourceFixture({ env: { LEARNING_DATABASE_URL: 'synthetic-private-connection' } });
   assert.deepEqual(await f.module.readLearningActivity(), [{ student_id: 'S1', last_watched_at: null }]);
   assert.equal(f.pools[0].max, 1); assert.equal(f.pools[0].options, '-c default_transaction_read_only=on');
-  assert.match(f.queries[0], /ns.student_number/); assert.match(f.queries[0], /COUNT\(DISTINCT u.id\) = 1/);
+  assert.equal(f.queries[0], 'SELECT student_id, last_watched_at FROM public.wannav_learning_activity');
   assert.doesNotMatch(f.queries[0], /password|email|username|UPDATE|DELETE|INSERT/i);
 });
 test('Discord source bounds the time window and strips bots; incomplete history fails closed', async () => {

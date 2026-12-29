@@ -1,5 +1,5 @@
 // Google Apps Script: カレンダーからレッスン情報を取得（差分更新版・削除検知強化）
-// NotionからTutorメールアドレスを自動取得
+// DBからTutorメールアドレスを自動取得
 // 削除されたイベントを確実に検知して削除
 
 // ========== 重要：Calendar API の有効化 ==========
@@ -20,112 +20,49 @@ const SPREADSHEET_ID = '1DvjTbwz2qhqwSnNqROTDAvd1hl-Lz9o05LE6rzEQEGo'; // スプ
 const SHEET_NAME = 'レッスン予約データ';
 const DELETED_SHEET_NAME = '削除されたレッスンデータ'; // 削除されたデータを保存するシート
 
-// Notion API設定
-const NOTION_TUTOR_API_TOKEN = ''; // Tutor用Notionトークンをここに入力
-const NOTION_TUTOR_DB_ID = '2f6c668b8d194ae3ba75f6acb5bb7ce2'; // TutorデータベースIDをここに入力
-
 // 差分更新設定
 const INCREMENTAL_DAYS_BACK = 30; // 過去何日分を更新対象にするか（デフォルト: 30日）
 const INCREMENTAL_DAYS_FORWARD = 40; // 未来何日分を更新対象にするか（デフォルト: 40日）
 
-// ========== Notion API関連 ==========
-
-/**
- * NotionからTutorメールアドレスを取得（ページネーション対応）
- */
-function getTutorEmailsFromNotion() {
-  const url = `https://api.notion.com/v1/databases/${NOTION_TUTOR_DB_ID}/query`;
-  
-  const baseOptions = {
-    method: 'post',
-    headers: {
-      'Authorization': `Bearer ${NOTION_TUTOR_API_TOKEN}`,
-      'Notion-Version': '2022-06-28',
-      'Content-Type': 'application/json'
-    },
-    muteHttpExceptions: true
-  };
-  
-  let allResults = [];
-  let hasMore = true;
-  let startCursor = undefined;
-  
-  // ページネーションで全データを取得
-  while (hasMore) {
-    const payload = startCursor 
-      ? { start_cursor: startCursor, page_size: 100 } 
-      : { page_size: 100 };
-    
-    const options = {
-      ...baseOptions,
-      payload: JSON.stringify(payload)
-    };
-    
-    try {
-      const response = UrlFetchApp.fetch(url, options);
-      const data = JSON.parse(response.getContentText());
-      
-      if (data.object === 'error') {
-        Logger.log(`Notion API エラー: ${data.message}`);
-        break;
-      }
-      
-      allResults = allResults.concat(data.results);
-      hasMore = data.has_more;
-      startCursor = data.next_cursor;
-      
-      Logger.log(`Notion取得中: ${allResults.length}件のTutorデータ取得済み`);
-      
-      // APIレート制限対策（3リクエストごとに1秒待機）
-      if (hasMore && allResults.length % 300 === 0) {
-        Utilities.sleep(1000);
-      }
-      
-    } catch (error) {
-      Logger.log(`Notion API エラー: ${error.message}`);
-      break;
-    }
-  }
-  
-  // メールアドレスを抽出（小文字に統一）
-  const emails = allResults
-    .map(page => {
-      try {
-        const emailProp = page.properties['メールアドレス'];
-        const email = emailProp?.email || null;
-        // メールアドレスを小文字に変換（Googleカレンダーとの一致精度向上）
-        return email ? email.toLowerCase() : null;
-      } catch (error) {
-        Logger.log(`プロパティ取得エラー: ${error.message}`);
-        return null;
-      }
-    })
-    .filter(email => email); // nullを除外
-  
-  Logger.log(`Notionから${emails.length}件のTutorメールアドレスを取得しました`);
-  Logger.log(`メールアドレス一覧: ${emails.slice(0, 5).join(', ')}...`);
-  
-  return emails;
+function getTutorEmailsFromDatabase() {
+  const token = PropertiesService.getScriptProperties().getProperty('ROSTER_CALENDAR_TOKEN');
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(token || '')) throw new Error('認証設定を確認してください');
+  const response = UrlFetchApp.fetch('https://wannav-student-management.onrender.com/integrations/roster/v1/calendar', {
+    headers: { Authorization: 'Bearer ' + token }, followRedirects: false, muteHttpExceptions: true
+  });
+  if (response.getResponseCode() !== 200) throw new Error('DB取得失敗。既存データを保持します');
+  const data = JSON.parse(response.getContentText());
+  if (data.version !== 1 || !Array.isArray(data.emails) || !data.emails.length ||
+      data.emails.some(email => typeof email !== 'string' || !email.includes('@')) ||
+      new Set(data.emails).size !== data.emails.length) throw new Error('カレンダー一覧が不正です');
+  return data.emails;
 }
 
-// ========== 差分更新メイン処理 ==========
-
-/**
- * 差分更新メイン関数（削除検知強化版・修正済み）
- */
 function syncLessonsIncrementalFixed() {
+  return syncCalendarRoster_(getTutorEmailsFromDatabase(), SPREADSHEET_ID, false);
+}
+
+// 検証用。既存トリガーには登録せず、移行処理が確定したメール一覧のみを渡す。
+function previewCalendarRoster_(emails, targetId) {
+  if (typeof targetId !== 'string' || !targetId.trim() || targetId.trim() === SPREADSHEET_ID ||
+      !Array.isArray(emails) || !emails.length || emails.some(email => typeof email !== 'string' || !email.trim())) {
+    throw new Error('検証用の出力先とカレンダー一覧が必要です');
+  }
+  const normalized = emails.map(email => email.trim().toLowerCase());
+  if (new Set(normalized).size !== emails.length) throw new Error('カレンダーが重複しています');
+  return syncCalendarRoster_(normalized, targetId.trim(), true);
+}
+
+function syncCalendarRoster_(dbEmails, targetId, preview) {
   Logger.log('========== レッスン差分同期開始（修正済みバージョン） ==========');
   const startTime = new Date();
   
-  // NotionからTutorメールアドレスを取得
-  const notionEmails = getTutorEmailsFromNotion();
-  
-  if (notionEmails.length === 0) {
+  if (dbEmails.length === 0) {
     Logger.log('エラー: Tutorメールアドレスが取得できませんでした');
     return;
   }
   
-  Logger.log(`Notionから${notionEmails.length}件のTutorメールアドレスを取得`);
+  Logger.log(`DBから${dbEmails.length}件のTutorメールアドレスを取得`);
   
   // アクセス可能なカレンダーのリストを取得（小文字に統一）
   const accessibleCalendars = CalendarApp.getAllCalendars();
@@ -135,17 +72,21 @@ function syncLessonsIncrementalFixed() {
   
   Logger.log(`アクセス可能なカレンダー: ${accessibleEmailsSet.size}件`);
   
-  // Notionのメールアドレスとアクセス可能なカレンダーの交差
-  const TUTOR_EMAILS = notionEmails.filter(email => accessibleEmailsSet.has(email));
+  // DBのメールアドレスとアクセス可能なカレンダーの交差
+  const TUTOR_EMAILS = dbEmails.filter(email => accessibleEmailsSet.has(email));
+  if (TUTOR_EMAILS.length !== dbEmails.length) throw new Error('取得対象カレンダーが不足しています');
   
-  Logger.log(`アクセス可能なTutorカレンダー: ${TUTOR_EMAILS.length}件（Notion: ${notionEmails.length}件中）`);
+  Logger.log(`アクセス可能なTutorカレンダー: ${TUTOR_EMAILS.length}件（DB: ${dbEmails.length}件中）`);
   
   if (TUTOR_EMAILS.length === 0) {
     Logger.log('⚠️ 警告: アクセス可能なTutorカレンダーがありません');
     return;
   }
   
-  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(targetId);
+  if (preview && (ss.getId() === SPREADSHEET_ID || ss.getSheetByName(SHEET_NAME))) {
+    throw new Error('未使用の検証用スプレッドシートを指定してください');
+  }
   let sheet = ss.getSheetByName(SHEET_NAME);
   
   // シートが存在しない場合は作成
@@ -198,9 +139,6 @@ function syncLessonsIncrementalFixed() {
   let deletedEvents = 0;
   let successCalendars = 0;
   let failedCalendars = 0;
-  
-  // カレンダーから取得したイベントIDのセット（削除検知用）
-  const fetchedEventIds = new Set();
   
   // イベントの重複を防ぐ（イベントID+開始時刻の組み合わせでユニークキーを生成）
   const processedEvents = new Set();
@@ -275,7 +213,9 @@ function syncLessonsIncrementalFixed() {
         const title = event.getTitle();
         const description = event.getDescription();
         const startTime = event.getStartTime();
-        const eventId = event.getId();
+        const uid = event.getId();
+        // CalendarApp shares an iCalUID across every occurrence in a series.
+        const eventId = event.isRecurringEvent?.() ? uid + '#' + startTime.getTime() : uid;
         
         // 重複チェック：同じイベントID+開始時刻の組み合わせは1回だけ処理
         const eventKey = `${eventId}_${startTime.getTime()}`;
@@ -284,7 +224,6 @@ function syncLessonsIncrementalFixed() {
         }
         processedEvents.add(eventKey);
         
-        fetchedEventIds.add(eventId);
         
         // 学籍番号を抽出
         const studentId = extractStudentId(description);
@@ -297,7 +236,7 @@ function syncLessonsIncrementalFixed() {
         const tutorName = extractTutorName(title);
         
         // Meetリンクを抽出（Calendar API を使用して conferenceData から取得）
-        const meetLink = extractMeetLinkAdvanced(email, eventId, event, description, getCalendarEventWithCache);
+        const meetLink = extractMeetLinkAdvanced(email, uid, event, description, getCalendarEventWithCache);
         
         // Meetリンク統計
         if (meetLink) {
@@ -359,6 +298,7 @@ function syncLessonsIncrementalFixed() {
     }
   });
   
+  if (failedCalendars) throw new Error('カレンダーの一部を取得できませんでした');
   // 削除されたイベントを検出
   // 1. 取得範囲内でカレンダーから消えたイベント（キャンセル/リスケ）
   // 2. 取得範囲外のイベント（古すぎる/遠すぎる未来）
@@ -382,7 +322,7 @@ function syncLessonsIncrementalFixed() {
       }
     }
     // ケース2: 取得範囲内だがカレンダーから取得できなかった（削除/キャンセル）
-    else if (eventDate >= startDate && eventDate <= endDate && !fetchedEventIds.has(eventId)) {
+    else if (eventDate >= startDate && eventDate < endDate && !processedEvents.has(eventKey)) {
       deleteReason = 'カレンダーから削除';
       
       // 削除ログ（最初の10件のみ）
@@ -436,14 +376,14 @@ function syncLessonsIncrementalFixed() {
   
   Logger.log('========== 差分同期完了 ==========');
   Logger.log(`実行時間: ${executionTime}秒`);
-  Logger.log(`Notion Tutor総数: ${notionEmails.length}件`);
+  Logger.log(`DB Tutor総数: ${dbEmails.length}件`);
   Logger.log(`アクセス可能カレンダー: ${TUTOR_EMAILS.length}件`);
   Logger.log(`成功: ${successCalendars}件、失敗: ${failedCalendars}件`);
   Logger.log(`更新対象イベント: ${totalEvents}件`);
   Logger.log(`新規: ${newEvents}件、更新: ${updatedEvents}件、削除: ${deletedEvents}件`);
   
   // メタ情報を記録
-  updateMetaSheet(ss, totalEvents, newEvents + updatedEvents + deletedEvents, successCalendars, failedCalendars, executionTime, notionEmails.length, TUTOR_EMAILS.length, newEvents, updatedEvents, deletedEvents, outOfRangeCount);
+  updateMetaSheet(ss, totalEvents, newEvents + updatedEvents + deletedEvents, successCalendars, failedCalendars, executionTime, dbEmails.length, TUTOR_EMAILS.length, newEvents, updatedEvents, deletedEvents, outOfRangeCount);
 }
 
 /**
@@ -602,7 +542,12 @@ function needsUpdate(existing, newData) {
 function applyBatchUpdates(sheet, rowsToUpdate, rowsToAdd, rowsToDelete) {
   const startTime = new Date();
   
-  // 1. 削除（先に削除してから追加・更新）
+  // 削除すると既存の行番号がずれるため、先に更新する。
+  for (const item of rowsToUpdate) {
+    sheet.getRange(item.rowNumber, 1, 1, 10).setValues([item.data]);
+  }
+
+  // 2. 旧日時の行を削除
   if (rowsToDelete.length > 0) {
     Logger.log(`削除処理: ${rowsToDelete.length}件の削除を実行中...`);
     
@@ -652,27 +597,11 @@ function applyBatchUpdates(sheet, rowsToUpdate, rowsToAdd, rowsToDelete) {
         
       } catch (error) {
         Logger.log(`⚠️ 削除エラー（行${uniqueRows[i]}付近）: ${error.message}`);
-        i++; // エラーが出たら1行スキップして続行
+        throw error;
       }
     }
     
     Logger.log(`✅ 削除完了: ${deletedCount}/${uniqueRows.length}件`);
-  }
-  
-  // 2. 更新（既存行を上書き）
-  if (rowsToUpdate.length > 0) {
-    Logger.log(`更新処理: ${rowsToUpdate.length}件のバッチ更新を実行中...`);
-    
-    // バッチ処理で一度に更新
-    rowsToUpdate.forEach(item => {
-      try {
-        sheet.getRange(item.rowNumber, 1, 1, 10).setValues([item.data]);
-      } catch (error) {
-        Logger.log(`⚠️ 更新エラー（行${item.rowNumber}）: ${error.message}`);
-      }
-    });
-    
-    Logger.log(`✅ 更新完了: ${rowsToUpdate.length}件`);
   }
   
   // 3. 追加（末尾に追加）
@@ -714,7 +643,7 @@ function updateMetaSheet(ss, totalEvents, validEvents, successCalendars, failedC
   metaSheet.appendRow(['最終同期日時', new Date()]);
   metaSheet.appendRow(['同期方式', '差分更新（範囲外削除対応版）']);
   metaSheet.appendRow(['更新対象期間', `過去${INCREMENTAL_DAYS_BACK}日～未来${INCREMENTAL_DAYS_FORWARD}日`]);
-  metaSheet.appendRow(['Notion Tutor総数', notionTutorCount]);
+  metaSheet.appendRow(['DB Tutor総数', notionTutorCount]);
   metaSheet.appendRow(['アクセス可能カレンダー数', accessibleTutorCount]);
   metaSheet.appendRow(['更新対象イベント数', totalEvents]);
   metaSheet.appendRow(['新規追加', newEvents]);
