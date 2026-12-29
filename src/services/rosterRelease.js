@@ -32,6 +32,30 @@ export async function loadRelease(env) {
   return data.transfers;
 }
 
+// Only the reviewed pair may be supplied during the paused deployment. No roster-wide backfill.
+export async function applyReviewedTutorPair(db, env) {
+  if (!env.ROSTER_INSTALL?.startsWith('tutor-pair:')) return;
+  const [, studentId, employeeId, extra] = env.ROSTER_INSTALL.split(':');
+  if (env.BOOKING_DELIVERY_PAUSED !== 'true' || extra !== undefined ||
+      !/^OL[A-Z]{2}\d{6}-[A-Z]{2}$/.test(studentId) || !/^TU[A-Z]{2}\d{4}-[A-Z]{2}$/.test(employeeId) ||
+      JSON.parse(env.BOOKING_NOTIFICATION_HOLDS).includes(studentId)) throw Error('Invalid tutor pair');
+  await db('BEGIN');
+  await db("SET LOCAL lock_timeout='4s'");
+  const tutor = await db(`UPDATE tutors SET notion_name='ごう', updated_at=now()
+    WHERE employee_id=$1 AND tutor_name='ごう先生' AND status='アクティブ' AND job_type='Tutor'
+      AND notion_name IS NULL AND NOT EXISTS (SELECT 1 FROM tutors WHERE notion_name='ごう')`, [employeeId]);
+  const student = await db(`UPDATE students SET homeroom_tutor='かずは先生', updated_at=now()
+    WHERE student_id=$1 AND status='アクティブ' AND contract_plan='エントリープラン'
+      AND homeroom_tutor IS NULL AND NOT EXISTS (SELECT 1 FROM booking_handover_months WHERE student_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM handover_assignments WHERE student_id=$1 AND handover_tutor_name IS NOT NULL)`, [studentId]);
+  const verified = await db(`SELECT 1 FROM tutors t, students s WHERE t.employee_id=$1 AND t.notion_name='ごう'
+    AND t.tutor_name='ごう先生' AND s.student_id=$2 AND s.homeroom_tutor='かずは先生'
+    AND s.contract_plan='エントリープラン'`, [employeeId, studentId]);
+  if (verified.rowCount !== 1 || tutor.rowCount !== student.rowCount) throw Error('Review changed');
+  await db('COMMIT');
+  console.log('Reviewed tutor pair verified', tutor.rowCount);
+}
+
 // The first deployment is opt-in. A subsequent process must never replay initial corrections.
 export async function startRosterRelease(env=process.env) {
   let client, phase='configuration';
@@ -43,6 +67,8 @@ export async function startRosterRelease(env=process.env) {
       to_regclass('wannav_active.students') IS NOT NULL AS ready FROM public.migration_history`)).rows[0];
     const initial = await state();
     if (initial.ready && initial.version >= 70) {
+      phase='reviewed tutor assignments';
+      await applyReviewedTutorPair(db, env);
       console.log('Reviewed roster active',env.BOOKING_DELIVERY_PAUSED === 'true' ? 'delivery paused' : 'delivery enabled');
       return;
     }

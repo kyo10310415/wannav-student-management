@@ -78,7 +78,7 @@ test('month-end assignments and status feed historical totals after transfer and
   };
   vm.createContext(app);
   vm.runInContext([
-    'isPastTutorMonth', 'getHistoricalSatisfactionDenominator', 'getSatisfactionActiveStudents',
+    'isPastTutorMonth', 'getHistoricalSatisfactionDenominator', 'isRegularLessonStudent', 'getSatisfactionActiveStudents',
     'getOverallSatisfactionDenominator', 'getSatisfactionDenominator', 'isLessonCompletionFilterActive',
     'renderTutorStatistics'
   ].map(extract).join('\n'), app);

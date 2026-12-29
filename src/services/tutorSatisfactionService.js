@@ -196,10 +196,12 @@ export function normalizeStudentId(studentId) {
 export function isSatisfactionEligibleStudent(student) {
   return student.status === 'アクティブ' &&
     student.contract_plan !== '永久会員' &&
-    student.contract_plan !== '在籍プラン';
+    student.contract_plan !== '在籍プラン' &&
+    student.contract_plan !== 'エントリープラン';
 }
 
 export function getActiveStudentsForTutor(students, tutor) {
+  if (!tutor?.notion_name) return [];
   return (students || []).filter(student =>
     student.homeroom_tutor === tutor.notion_name && isSatisfactionEligibleStudent(student)
   );

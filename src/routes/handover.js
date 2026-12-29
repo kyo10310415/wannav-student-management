@@ -156,14 +156,14 @@ app.get('/tutor-sidebar', async (c) => {
 
     // 2. アクティブ生徒数を notion_name ベースで集計
     //    (students.homeroom_tutor = tutors.notion_name)
-    //    永久会員・在籍プランを除外（tutors ページと同じ計算式）
+    //    永久会員・在籍プラン・エントリープランを除外（tutors ページと同じ計算式）
     const activeCountResult = await query(`
       SELECT
         homeroom_tutor,
         COUNT(*) AS cnt
       FROM students
       WHERE status = 'アクティブ'
-        AND contract_plan NOT IN ('永久会員', '在籍プラン')
+        AND contract_plan NOT IN ('永久会員', '在籍プラン', 'エントリープラン')
       GROUP BY homeroom_tutor
     `);
     const activeCountMap = {};
@@ -214,7 +214,7 @@ app.get('/tutor-sidebar', async (c) => {
       FROM (
         SELECT s.homeroom_tutor, s.contract_plan, current_progress.lesson_progress
         FROM students s ${STUDENT_LESSON_PROGRESS_JOIN}
-        WHERE s.status = 'アクティブ' AND s.contract_plan NOT IN ('永久会員', '在籍プラン')
+        WHERE s.status = 'アクティブ' AND s.contract_plan NOT IN ('永久会員', '在籍プラン', 'エントリープラン')
       ) active_students
       GROUP BY homeroom_tutor
     `);

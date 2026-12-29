@@ -77,7 +77,7 @@ let reservationCountFilter = 'all'; // 'all', 'above2', 'below2'
 let selectedTeam = 'all'; // チームフィルター用
 let { year: selectedTutorYear, month: selectedTutorMonth } = getJstDateParts();
 let currentTab = 'active'; // 'active', 'preparing', 'suspended', 'graduated', 'cancelled', 'today'
-let activeSubTab = 'lesson'; // 'lesson', 'pro', 'permanent', 'enrolled' (for active tab only)
+let activeSubTab = 'lesson'; // 'lesson', 'pro', 'permanent', 'enrolled', 'entry' (for active tab only)
 let currentPage = 'today'; // 'reservations', 'students', 'tutors', 'today', 'helpers', 'schedules', 'users', 'extensions', 'lesson-reports', 'daily-reports'
 let funnelSelectedYear = getJstDateParts().year;
 let funnelSelectedMonth = getJstDateParts().month;
@@ -670,12 +670,16 @@ function normalizeSatisfactionStudentId(studentId) {
     .toUpperCase();
 }
 
+function isRegularLessonStudent(student) {
+  return student.status === 'アクティブ' &&
+    !['永久会員', '在籍プラン', 'エントリープラン'].includes(student.contract_plan);
+}
+
 function getSatisfactionActiveStudents(tutor) {
+  if (!tutor?.notion_name) return [];
   return students.filter(student =>
     student.homeroom_tutor === tutor.notion_name &&
-    student.status === 'アクティブ' &&
-    student.contract_plan !== '永久会員' &&
-    student.contract_plan !== '在籍プラン'
+    isRegularLessonStudent(student)
   );
 }
 
@@ -830,7 +834,9 @@ async function loadLessonDates() {
       if (!next[lesson.student_id]) next[lesson.student_id] = [];
       const utcDate = new Date(lesson.lesson_date);
       const [, monthStr, dayStr] = lesson.lesson_date.split('T')[0].split('-');
-      next[lesson.student_id].push({ date: utcDate, formatted: `${parseInt(monthStr)}/${parseInt(dayStr)}` });
+      // 初期表示と同じく、シートの時刻を優先し、未設定時はDBの時刻を時差変換せずに使う。
+      const time = lesson.lesson_time || `${utcDate.getUTCHours()}:${String(utcDate.getUTCMinutes()).padStart(2, '0')}`;
+      next[lesson.student_id].push({ date: utcDate, formatted: `${parseInt(monthStr)}/${parseInt(dayStr)}`, time });
     });
     Object.keys(next).forEach(studentId => { next[studentId].sort((a, b) => a.date - b.date); });
     lessonDates = next;
@@ -1833,14 +1839,7 @@ function getTutorOptions() {
 
 // Render statistics (exclude 正規退会, 無断キャンセル, and 永久会員)
 function renderStatistics() {
-  // Only count students with status "アクティブ" AND contract plan "レッスン中" (neither PROプラン nor 永久会員 nor 在籍プラン) OR "PROプラン"
-  const activeStudents = students.filter(s => 
-    s.status === 'アクティブ' && 
-    (
-      s.contract_plan === 'PROプラン' ||
-      (s.contract_plan !== 'PROプラン' && s.contract_plan !== '永久会員' && s.contract_plan !== '在籍プラン')
-    )
-  );
+  const activeStudents = students.filter(isRegularLessonStudent);
   
   const filteredStudents = selectedTutor === 'all' 
     ? activeStudents
@@ -2013,15 +2012,13 @@ function getFilteredStudents() {
     
     // Apply sub-tab filter for active tab
     if (activeSubTab === 'lesson') {
-      filtered = filtered.filter(s => 
-        s.contract_plan !== 'PROプラン' && 
-        s.contract_plan !== '永久会員' && 
-        s.contract_plan !== '在籍プラン'
-      );
+      filtered = filtered.filter(s => isRegularLessonStudent(s) && s.contract_plan !== 'PROプラン');
     } else if (activeSubTab === 'pro') {
       filtered = filtered.filter(s => s.contract_plan === 'PROプラン');
     } else if (activeSubTab === 'permanent') {
       filtered = filtered.filter(s => s.contract_plan === '永久会員');
+    } else if (activeSubTab === 'entry') {
+      filtered = filtered.filter(s => s.contract_plan === 'エントリープラン');
     } else if (activeSubTab === 'enrolled') {
       filtered = filtered.filter(s => s.contract_plan === '在籍プラン');
     }
@@ -2181,11 +2178,8 @@ function renderActiveSubTabs() {
   if (currentTab !== 'active') return '';
   
   const activeStudents = students.filter(s => s.status === 'アクティブ');
-  const lessonCount = activeStudents.filter(s => 
-    s.contract_plan !== '永久会員' && 
-    s.contract_plan !== 'PROプラン' && 
-    s.contract_plan !== '在籍プラン'
-  ).length;
+  const lessonCount = activeStudents.filter(s => isRegularLessonStudent(s) && s.contract_plan !== 'PROプラン').length;
+  const entryCount = activeStudents.filter(s => s.contract_plan === 'エントリープラン').length;
   const proCount = activeStudents.filter(s => s.contract_plan === 'PROプラン').length;
   const permanentCount = activeStudents.filter(s => s.contract_plan === '永久会員').length;
   const enrolledCount = activeStudents.filter(s => s.contract_plan === '在籍プラン').length;
@@ -2204,6 +2198,9 @@ function renderActiveSubTabs() {
         </button>
         <button data-student-view-action="active-tab" data-student-plan="enrolled" class="px-4 py-2 rounded-lg font-semibold text-sm transition ${activeSubTab === 'enrolled' ? 'bg-indigo-600 text-white' : 'bg-gray-50 text-gray-700 hover:bg-gray-100'}">
           <i class="fas fa-user-clock mr-2"></i>在籍プラン (${enrolledCount})
+        </button>
+        <button data-student-view-action="active-tab" data-student-plan="entry" class="px-4 py-2 rounded-lg font-semibold text-sm transition ${activeSubTab === 'entry' ? 'bg-teal-600 text-white' : 'bg-gray-50 text-gray-700 hover:bg-gray-100'}">
+          <i class="fas fa-door-open mr-2"></i>エントリープラン (${entryCount})
         </button>
       </div>
     </div>
@@ -3063,23 +3060,12 @@ function closeWanamiHistoryModal() {
 
 // Render student statistics (simpler version without lesson counts)
 function renderStudentStatistics() {
-  // Only count students with status "アクティブ" AND contract plan "レッスン中" (neither PROプラン nor 永久会員 nor 在籍プラン) OR "PROプラン"
-  const activeStudents = students.filter(s => 
-    s.status === 'アクティブ' && 
-    (
-      s.contract_plan === 'PROプラン' ||
-      (s.contract_plan !== 'PROプラン' && s.contract_plan !== '永久会員' && s.contract_plan !== '在籍プラン')
-    )
-  );
+  const activeStudents = students.filter(isRegularLessonStudent);
 
   const total = activeStudents.length;
   
   // Count by contract plan subcategories
-  const lessonStudents = activeStudents.filter(s => 
-    s.contract_plan !== 'PROプラン' && 
-    s.contract_plan !== '永久会員' && 
-    s.contract_plan !== '在籍プラン'
-  ).length;
+  const lessonStudents = activeStudents.filter(s => s.contract_plan !== 'PROプラン').length;
   const proStudents = activeStudents.filter(s => s.contract_plan === 'PROプラン').length;
 
   // Section counts (C/B/A/Pro) using getLessonSection()
@@ -3103,7 +3089,7 @@ function renderStudentStatistics() {
     <div class="bg-green-50 p-4 rounded-lg">
       <div class="text-sm text-gray-600 mb-1">レッスン中</div>
       <div class="text-3xl font-bold text-green-600">${lessonStudents}名</div>
-      <div class="text-xs text-gray-500 mt-1">PROプラン・永久会員・在籍プラン除く</div>
+      <div class="text-xs text-gray-500 mt-1">PROプラン・永久会員・在籍プラン・エントリープラン除く</div>
     </div>
     <div class="bg-purple-50 p-4 rounded-lg">
       <div class="text-sm text-gray-600 mb-1">PROプラン</div>
@@ -3569,12 +3555,7 @@ async function loadWanamiUsageDataForTutors() {
       const teamName = tutor ? (tutor.team || '未所属') : '未所属';
       
       // Find all students of this tutor
-      const tutorStudents = students.filter(s => 
-        s.homeroom_tutor === tutorNotionName &&
-        s.status === 'アクティブ' &&
-        s.contract_plan !== '永久会員' &&
-        s.contract_plan !== '在籍プラン'
-      );
+      const tutorStudents = getSatisfactionActiveStudents({ notion_name: tutorNotionName });
       
       // Calculate total usage count for this tutor's students
       let totalCount = 0;
@@ -4189,7 +4170,7 @@ function renderTutorRows() {
     // IMPORTANT: Matching by tutor.notion_name (Notion名で照合)
     // homeroom_tutor field in students contains Notion名 (e.g., "Satomi", "Macky")
     // Count only students with status='アクティブ'
-    // Exclude contract_plan: '永久会員' and '在籍プラン'
+    // Use the same population as the booking rate.
     const activeStudentCount = archivedRoster
       ? history.byTutor[tutor.employee_id].overall : getSatisfactionActiveStudents(tutor).length;
     
@@ -6082,13 +6063,8 @@ function updateSearchInput(value) {
 
 // Calculate tutor's lesson progress status
 function getTutorLessonProgressStatus(tutorNotionName) {
-  // Get active students for this tutor (excluding 永久会員 and 在籍プラン)
-  const activeStudents = students.filter(s => 
-    s.homeroom_tutor === tutorNotionName &&
-    s.status === 'アクティブ' &&
-    s.contract_plan !== '永久会員' &&
-    s.contract_plan !== '在籍プラン'
-  );
+  // Use the booking-rate population.
+  const activeStudents = getSatisfactionActiveStudents({ notion_name: tutorNotionName });
   
   if (activeStudents.length === 0) {
     return { color: 'bg-gray-200', count: 0, slow: 0, verySlow: 0 };

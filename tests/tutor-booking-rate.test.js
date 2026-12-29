@@ -21,6 +21,7 @@ function fixture() {
     { student_id: 'three', name: '生徒 3', homeroom_tutor: 'Tutor B' },
     { student_id: 'permanent', contract_plan: '永久会員', homeroom_tutor: 'Tutor A' },
     { student_id: 'enrolled', contract_plan: '在籍プラン', homeroom_tutor: 'Tutor A' },
+    { student_id: 'entry', contract_plan: 'エントリープラン', homeroom_tutor: 'Tutor A' },
     { student_id: 'inactive', status: '休止中', homeroom_tutor: 'Tutor A' }
   ].map(s => ({ status: 'アクティブ', contract_plan: '通常', ...s }));
   const cells = tutors.map(({ employee_id }) => {
@@ -52,7 +53,7 @@ function fixture() {
   };
   vm.createContext(c);
   vm.runInContext([
-    section('function getSatisfactionActiveStudents(', 'function canViewOverallSatisfactionMetrics('),
+    section('function isRegularLessonStudent(', 'function canViewOverallSatisfactionMetrics('),
     section('const tutorMonthReadStates =', 'async function loadTutorMonthlyStats('),
     section('const tutorBookingRateDetails =', 'function getTutorNpsTrend('),
     events
