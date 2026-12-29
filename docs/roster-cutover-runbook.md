@@ -36,6 +36,8 @@ node scripts/prepare-roster-schema.js /private/roster-70.sql でSQLだけを生�
 
 隔離試験の行制限SQLは本番に適用しない。BOOKING_DELIVERY_PAUSED=true を先に反映し、対象生徒への案内・リマインド、Tutor未予約者一覧、前日Discordとメール配信を停止する。毎月15日の確認、追加レッスン入金案内は既存の設定を維持する。
 
+停止中にTutor向け未予約者一覧だけを1日限定で許可する場合は、BOOKING_DELIVERY_PAUSED=true と BOOKING_HANDOVER_BY_MONTH=true を維持し、TUTOR_UNRESERVED_ON に日本時間の対象日を YYYY-MM-DD で指定する。対象は6日・11日・25日・30日（2月は末日）。Discord全体が無効なら実行しない。対象日の17時より前にデプロイし、起動ログの「Unreserved only scheduled」と「Booking and daily reminders paused」を両方確認する。指定日以外の実行や遡及送信は行わない。送信結果は tutor_booking_notifications の scheduled_on と sent_at で確認する。次回の許可がない限り設定は空に戻せる。
+
 承認ファイル一式は学生番号・研修中社員番号の必要列、承認JSON、予約JSON、引継ぎ7件、保留2名を含むJSONをgzip圧縮してBase64でROSTER_PART_0から順に分割保存する。圧縮前のROSTER_RELEASE_SHA256およびROSTER_CUTOVER_SHA256を照合する。初回のみROSTER_INSTALL=approved-70と下記の切替フラグを指定する。起動時に69を確認し、70・引継ぎ・名簿・初回同期を同一トランザクションで反映する。元の変更対象列はpublic.roster_before_70に退避する。反映済みの場合は初回処理を再実行しない。
 
 WannaVの接続だけがwannav_active,publicの順で参照する。元テーブルの列変更時は対応するビューの再作成を検証する。復旧時は同期・通知を止め、元のアプリと接続先に戻し、退避内容と変更後のデータを照合する。別途承認があるまで配信停止を維持する。

@@ -259,6 +259,18 @@ cron.schedule('0 * * * *', async () => {
   timezone: 'Asia/Tokyo'
 });
 
+async function runTutorBookingNotifications(now = new Date()) {
+  try {
+    const summary = await sendTutorBookingNotifications({ now });
+    if (summary) {
+      const { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed } = summary;
+      console.log('[Tutor Booking] Delivery summary', { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed });
+    }
+  } catch {
+    console.error('[Tutor Booking] Job failed');
+  }
+}
+
 // Schedule daily reminders (runs at 17:00 JST every day)
 // With timezone: 'Asia/Tokyo', cron expression is interpreted in JST
 // Can be disabled by setting DISCORD_REMINDERS_ENABLED=false
@@ -286,22 +298,30 @@ if (process.env.DISCORD_REMINDERS_ENABLED !== 'false' && process.env.BOOKING_DEL
       console.error('[Monthly Booking] Job failed');
     }
   }, { timezone: 'Asia/Tokyo' });
-  cron.schedule('0 17 6,11,15,25,28-30 * *', async () => {
-    try {
-      const summary = await sendTutorBookingNotifications();
-      if (summary) {
-        const { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed } = summary;
-        console.log('[Tutor Booking] Delivery summary', { sent, invalidSettings, noUnreserved, alreadyClaimed, unconfirmed });
-      }
-    } catch {
-      console.error('[Tutor Booking] Job failed');
-    }
-  }, { timezone: 'Asia/Tokyo' });
+  cron.schedule('0 17 6,11,15,25,28-30 * *', () => runTutorBookingNotifications(), { timezone: 'Asia/Tokyo' });
 } else {
   console.log('Booking and daily reminders paused');
   if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
     cron.schedule('0 17 15 * *', () => sendTutorBookingNotifications().catch(() =>
       console.error('[Tutor Booking] Calendar check failed')), { timezone: 'Asia/Tokyo' });
+
+    // Cron has no year field. Match the full JST date again at execution, including after a restart.
+    const approved = process.env.TUTOR_UNRESERVED_ON;
+    if (approved && process.env.BOOKING_HANDOVER_BY_MONTH === 'true' &&
+        /^\d{4}-(0[1-9]|1[0-2])-(06|11|25|28|29|30)$/.test(approved)) {
+      const target = new Date(approved + 'T17:00:00+09:00');
+      const [, month, day] = approved.split('-').map(Number);
+      const jstDay = now => new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10);
+      const monthEnd = new Date(Date.UTC(target.getUTCFullYear(), month, 0)).getUTCDate();
+      if (target > new Date() && jstDay(target) === approved &&
+          ([6, 11, 25, 30].includes(day) || (month === 2 && day === monthEnd))) {
+        cron.schedule(`0 17 ${day} ${month} *`, () => {
+          const now = new Date();
+          if (jstDay(now) === approved) return runTutorBookingNotifications(now);
+        }, { timezone: 'Asia/Tokyo' });
+        console.log('[Tutor Booking] Unreserved only scheduled', approved, '17:00 JST');
+      }
+    }
   }
 }
 
