@@ -14,7 +14,7 @@ node scripts/prepare-roster-copy.js /private/snapshot.json /private/staged.json
 
 - rows を新しい作業用名簿、archived を別番号の退避履歴、links を残す連携履歴として扱う。start_month は照合用の派生列で、DBには lesson_start_date を使用する。コマンドはDBを更新しない。元の生徒行を一括削除しない。別番号を参照する予約・報告・引継ぎ・通知履歴と外部キーを再点検し、関連履歴を保持したまま別番号を除外できることを確認するまで切替を保留する。移行先DBで既存の他テーブル、主キー、連番、連携外の列、通知済み履歴が保持されることを確認する。
 - 初回だけ承認済みの空欄補完を適用する。以後の定期同期で上書きしない。3名の契約未確定者はプラン空欄で保留。既存の独立した保留や新たな顧客ID・氏名・プランの差異は個別確認する。承認済み3名の休会月数は開始月より前の部分を控除対象から外す。
-- src/db/direct-roster.sql と引継ぎ用スキーマの適用状態を確認する。承認済み引継ぎ7名、予約補正34件、送信保留を [引継ぎ検証手順](reviewed-handover-preview.md) と scripts/check-roster-cutover.js で再点検する。
+- src/db/direct-roster.sql と引継ぎ用スキーマの適用状態を確認する。照合ファイル第2版（version 2）で承認済み引継ぎ7名、番号補正5件、前日通知限定29件、予約単位の保留1件、生徒単位の保留2名を [引継ぎ検証手順](reviewed-handover-preview.md) と scripts/check-roster-cutover.js で再点検する。REVIEWED_LESSONS_FILE にはこの版が参照する35件のファイルを指定する。
 
 ### スキーマ準備
 

@@ -29,7 +29,8 @@ async function check(file) {
     throw Error('Unexpected migration inputs');
   const corrected = lessons.filter(x => x.to).length;
   const reminders = lessons.filter(x => x.reminderOnly).length;
-  if (corrected !== 5 || reminders !== 28 || lessons.length !== 34) throw Error('Missing reviewed lessons');
+  if (manifest.version !== 2 || corrected !== 5 || reminders !== 29 || lessons.length !== 35)
+    throw Error('Missing reviewed lessons');
   console.log(JSON.stringify({ students:students.size, training:training.size,
     holds:ids.length, transfers:transfers.length, corrected, reminders, heldLessons:lessons.length-corrected-reminders }));
 }
