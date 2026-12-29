@@ -35,9 +35,12 @@ function messageContainsBookingUrl(content, bookingUrl) {
   return String(content || '').toLowerCase().includes(expected);
 }
 
+export function usesProBookingLink(student) {
+  return /^(?:pro|プロ)プラン$/i.test(String(student?.contract_plan || '').normalize('NFKC').trim());
+}
+
 export function resolveTutorBookingLink(student) {
-  const contractPlan = String(student?.contract_plan || '').normalize('NFKC').trim();
-  const isPro = /^(?:pro|プロ)プラン$/i.test(contractPlan);
+  const isPro = usesProBookingLink(student);
   const lessonType = isPro ? 'PROプランレッスン' : '通常レッスン';
   const tutorName = String(student?.booking_tutor_name || student?.homeroom_tutor || '').trim();
 

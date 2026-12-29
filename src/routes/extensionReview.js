@@ -6,11 +6,11 @@ import { extensionReviewClient } from '../services/extensionReviewAI.js';
 import { fetchReviewNotion } from '../services/extensionReviewSources.js';
 import { readMigratedReview } from '../services/migrationReview.js';
 import { fetchReviewTranscript } from '../services/driveService.js';
-import { parseReviewUrl, resolveReviewPage, reviewError, transcriptSpeakerLabels } from '../services/extensionReviewRules.js';
+import { parseReviewUrl, resolveReviewPage, reviewError, transcriptSpeakerLabels, usesInternalReview } from '../services/extensionReviewRules.js';
 
 export function createExtensionReviewRoutes({ db = query, service = extensionReviewService,
   enabled = () => process.env.EXTENSION_REVIEW_AI_ENABLED === 'true',
-  notion = process.env.EXTENSION_REVIEW_SOURCE === 'internal'
+  notion = usesInternalReview()
     ? (page, mapping) => readMigratedReview(db, page, mapping) : fetchReviewNotion,
   docs = fetchReviewTranscript, ai = extensionReviewClient } = {}) {
   const app = new Hono();
@@ -28,7 +28,7 @@ export function createExtensionReviewRoutes({ db = query, service = extensionRev
       c.set('reviewUser', user);
       if (c.req.path.endsWith('/capabilities')) {
         return c.json({ success: true, data: { enabled: enabled(), canAdmin: user.role === 'admin',
-          ...(process.env.EXTENSION_REVIEW_SOURCE === 'internal' ? { studentNumber: true } : {}) } });
+          ...(usesInternalReview() ? { studentNumber: true } : {}) } });
       }
       if (!enabled()) return c.json({ success: false, error: '延長審査AI採点は無効です' }, 403);
       if (c.req.header('Content-Length') && Number(c.req.header('Content-Length')) > 1000000) return c.json({ success: false, error: '入力が大きすぎます' }, 413);

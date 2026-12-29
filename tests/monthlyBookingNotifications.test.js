@@ -78,6 +78,27 @@ test('20th sends next month’s link even when the student has already booked tw
   assert.deepEqual(f.confirmed, [['2026-12-20', 'S1', '1'], ['2026-12-20', 'S2', '2']]);
 });
 
+test('a verified PRO form copied into the regular field remains available to PRO only', async () => {
+  const f = fixture([recipient('P', {contract_plan: 'PROプラン', funnel_regular_booking_url: 'https://example.test/pro'})]);
+  assert.equal((await f.run('2027-01-05T08:00:00Z')).sent, 1);
+});
+
+test('shared mentions, shared channels and identical plan URLs are excluded before claiming', async () => {
+  const f = fixture([recipient('A'), recipient('B'), recipient('C', {
+    funnel_pro_booking_url: ' https://example.test/regular '
+  })], { contacts: [
+    { studentId: 'A', chatUrl: 'https://discord.com/channels/123/1', discordId: '123456789012345678' },
+    { studentId: 'OTHER', discordId: '123456789012345678' },
+    { studentId: 'B', chatUrl: 'https://discord.com/channels/123/2' },
+    { studentId: 'OTHER2', chatUrl: 'https://discord.com/channels/123/2' },
+    { studentId: 'C', chatUrl: 'https://discord.com/channels/123/3' }
+  ] });
+  const result = await f.run('2027-01-05T08:00:00Z');
+  assert.equal(result.skippedLink, 1);
+  assert.equal(result.skippedChannel, 2);
+  assert.equal(f.attempts.length, 0);
+});
+
 test('booking links and reminders mention only the student with a valid ID for that chat', async () => {
   const verified = '123456789012345678';
   const conflicting = '456789012345678901';
@@ -86,14 +107,14 @@ test('booking links and reminders mention only the student with a valid ID for t
       { studentId: 'S1', chatUrl: 'https://discord.com/channels/123/1000', discordId: verified },
       { studentId: 'S2', chatUrl: 'https://discord.com/channels/123/1001', discordId: '@everyone' },
       { studentId: 'S3', chatUrl: 'https://discord.com/channels/123/1002' },
-      { studentId: 'S4', chatUrl: 'https://discord.com/channels/123/1003', discordId: verified },
+      { studentId: 'S4', chatUrl: 'https://discord.com/channels/123/1003', discordId: '333333333333333333' },
       { studentId: 'S4', chatUrl: 'https://discord.com/channels/123/1003', discordId: conflicting }
     ]
   });
 
   for (const day of [20, 25]) {
-    assert.equal((await f.run(`2026-12-${day}T08:00:00Z`)).sent, 4);
-    const [first, ...withoutMention] = f.attempts.slice(-4).map(attempt => attempt.payload);
+    assert.equal((await f.run(`2026-12-${day}T08:00:00Z`)).sent, 3);
+    const [first, ...withoutMention] = f.attempts.slice(-3).map(attempt => attempt.payload);
     assert.ok(first.content.startsWith(`<@${verified}>\n\nお世話になっております。`));
     assert.deepEqual(first.allowedMentions, { parse: [], users: [verified] });
     for (const payload of withoutMention) {

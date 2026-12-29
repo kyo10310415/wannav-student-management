@@ -299,6 +299,10 @@ if (process.env.DISCORD_REMINDERS_ENABLED !== 'false' && process.env.BOOKING_DEL
     }
   }, { timezone: 'Asia/Tokyo' });
   cron.schedule('0 17 6,11,15,25,28-30 * *', () => runTutorBookingNotifications(), { timezone: 'Asia/Tokyo' });
+  console.log('[Booking] Monthly and Tutor schedules active', {
+    emailBatch: process.env.EMAIL_REMINDERS_ENABLED === 'true',
+    handovers: process.env.BOOKING_HANDOVER_BY_MONTH === 'true'
+  });
 } else {
   console.log('Booking and daily reminders paused');
   if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {

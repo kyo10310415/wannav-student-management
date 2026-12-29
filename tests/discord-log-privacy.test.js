@@ -1,3 +1,4 @@
+import { getChatUrls } from '../src/services/bookingNotificationService.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ const lesson = { student_id: studentId, lesson_date: '2026/10/28 12:00', tutor_n
   meet_link: 'https://meet.google.com/aaa-bbbb-ccc' };
 let sequence = 0;
 async function fixture({ loginFailure = false, sendFailure = false, failSecond = false, sheetsFailure = false,
-  tomorrowFailure = false, webhookFailure = false } = {}) {
+  tomorrowFailure = false, webhookFailure = false, shared = false } = {}) {
   const logs = [], sent = [], posts = [], logins = [], queries = [];
   let ready;
   const row = (id, channel) => { const value = Array(12).fill(''); value[0] = id; value[5] = '444444444444444444'; value[11] = channel; return value; };
@@ -27,14 +28,18 @@ async function fixture({ loginFailure = false, sendFailure = false, failSecond =
   }
   const dependencies = { discord: { Client, GatewayIntentBits, Partials, AttachmentBuilder, EmbedBuilder },
     process: { env: { DISCORD_BOT_TOKEN: marker } }, console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])),
-    buildLessonReminderBody,
+    buildLessonReminderBody, getChatUrls,
     sheets: { getSheets: () => ({ spreadsheets: { values: { get: async () => { if (sheetsFailure) throw new Error(marker); return { data: { values: rows } }; } } } }) },
     db: { query: async (sql, params) => { queries.push({ sql, params }); return { rows: [{ name: marker }] }; } },
     fetchLessonsForTomorrow: async () => { if (tomorrowFailure) throw new Error(marker); return [lesson, { ...lesson, student_id: marker + '-two' }]; },
     axios: { post: async (url, payload) => { posts.push({ url, payload }); if (webhookFailure) throw Object.assign(new Error(marker), { config: { url, data: payload } }); return { status: 200 }; } },
   };
+  dependencies.sheets.fetchStudentBroadcastInfo = async () => rows.map((r, i) => ({
+    studentId: r[0], chatUrl: r[11], discordId: shared || !i ? r[5] : null
+  }));
   let source = await readFile(new URL('../src/services/discordService.js', import.meta.url), 'utf8');
   source = source.replace("import { Client, GatewayIntentBits, Partials } from 'discord.js';", 'const { Client, GatewayIntentBits, Partials } = deps.discord;')
+    .replace("import { getChatUrls } from './bookingNotificationService.js';", 'const { getChatUrls } = deps;')
     .replace("import { fetchLessonsForTomorrow } from './sheetsService.js';", 'const fetchLessonsForTomorrow = deps.fetchLessonsForTomorrow;')
     .replace("import { buildLessonReminderBody } from './lessonReminderContent.js';", 'const buildLessonReminderBody = deps.buildLessonReminderBody;')
     .replaceAll("await import('./sheetsService.js')", 'deps.sheets').replaceAll("await import('../db/connection.js')", 'deps.db')
@@ -72,6 +77,12 @@ test('contact lookup and reminder payload remain intact without contact logs', a
   const failed = await fixture({ sheetsFailure: true });
   assert.equal((await failed.mod.getStudentDiscordInfo(studentId)).chatUrl, null);
   assertPrivate(failed);
+});
+
+test('daily messages skip both owners of a shared Discord ID', async () => {
+  const f = await fixture({ shared: true });
+  assert.equal((await f.mod.sendDailyReminders()).filter(r => r.success).length, 0);
+  assert.equal(f.sent.length, 0);
 });
 
 test('daily reminders preserve per-student results and mask individual provider errors', async () => {

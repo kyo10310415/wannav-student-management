@@ -60,7 +60,11 @@ export async function applyDirectRoster(db, sources, aux, statsReader = calculat
   if (!inTransaction) await db('BEGIN');
   try {
     const lock = await db("SELECT pg_try_advisory_xact_lock(hashtext('direct-roster')) AS acquired");
-    if (!lock.rows[0].acquired) throw Error('Sync already running');
+    if (!lock.rows[0].acquired) {
+      if (inTransaction) throw Error('Sync already running');
+      await db('ROLLBACK');
+      return { skipped: 'already-running' };
+    }
     const { rows: tutors } = await db('SELECT employee_id, email, job_type, status FROM tutors');
     const calendar = calendarRoster(tutors, sources.staff, sources.training);
     // Import the directory separately. Training staff and historical aliases remain in tutors.

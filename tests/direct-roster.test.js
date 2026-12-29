@@ -63,8 +63,10 @@ test('invalid month or concurrent writer fails closed and direct sync defaults o
   await assert.rejects(syncDirectRoster({}),/disabled/);
   await assert.rejects(readDirectFields(sheets([[[['A']],[['chat']],[],[['wrong']]]])),/month/);
   const calls=[];
-  await assert.rejects(applyDirectRoster(async sql=>{calls.push(sql);return {rows:[{acquired:false}]}}),/already running/);
+  const busy = async sql=>{calls.push(sql);return {rows:[{acquired:false}]}};
+  assert.deepEqual(await applyDirectRoster(busy), { skipped: 'already-running' });
   assert.equal(calls.at(-1),'ROLLBACK');
+  await assert.rejects(applyDirectRoster(busy, {}, {}, undefined, true), /already running/);
 });
 
 test('calendar and satisfaction feeds require separate credentials and return only necessary fields',async()=>{
