@@ -74,6 +74,11 @@ export async function startRosterRelease(env=process.env) {
     if (initial.ready && initial.version >= 70) {
       phase='reviewed tutor assignments';
       await applyReviewedTutorPair(db, env);
+      if (env.ROSTER_INSTALL?.startsWith('recheck:')) {
+        phase='reviewed roster and video';
+        const { recheckReviewed } = await import('./reviewedRecheck.js');
+        console.log('Reviewed recheck complete', await recheckReviewed(db,env));
+      }
       console.log('Reviewed roster active',env.BOOKING_DELIVERY_PAUSED === 'true' ? 'delivery paused' : 'delivery enabled');
       return;
     }
