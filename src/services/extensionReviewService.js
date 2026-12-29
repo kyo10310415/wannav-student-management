@@ -4,11 +4,11 @@ import { fetchReviewTranscript } from './driveService.js';
 import { fetchReviewNotion } from './extensionReviewSources.js';
 import { readMigratedReview } from './migrationReview.js';
 import { gradeExtensionReview } from './extensionReviewAI.js';
-import { DEFAULT_REVIEW_SETTINGS, EXTENSION_REVIEW_POLICY_VERSION, parseReviewUrl, resolveReviewPage, reviewError, validateReviewSettings,
+import { DEFAULT_REVIEW_SETTINGS, EXTENSION_REVIEW_POLICY_VERSION, parseReviewUrl, resolveReviewPage, reviewError, usesInternalReview, validateReviewSettings,
   DEFAULT_REVIEW_MAPPING, targetMatch, reviewFingerprint, estimateReviewCost, reviewMarkdown, validateReviewResult, resolveReviewSpeakers } from './extensionReviewRules.js';
 
 export function createExtensionReviewService({ db = query, connect = getClient,
-  readNotion = process.env.EXTENSION_REVIEW_SOURCE === 'internal'
+  readNotion = usesInternalReview()
     ? (page, mapping) => readMigratedReview(db, page, mapping) : fetchReviewNotion,
   readDoc = fetchReviewTranscript, grade = gradeExtensionReview,
   model = () => process.env.OPENAI_EXTENSION_REVIEW_MODEL || 'gpt-6-sol' } = {}) {

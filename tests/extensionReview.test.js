@@ -2,9 +2,16 @@ import { BOOKING_HANDOVER_SCHEMA, DROP_BOOKING_HANDOVER_SCHEMA } from '../src/db
 import { ADDITIONAL_LESSON_NOTICE_SCHEMA } from '../src/db/additional-lesson-notice-schema.js';
 import { TUTOR_MONTHLY_SNAPSHOT_SCHEMA } from '../src/db/tutor-monthly-snapshot-schema.js';
 import { LESSON_REPORT_MISSION_SCHEMA } from '../src/db/lesson-report-mission-schema.js';
+import { usesInternalReview } from '../src/services/extensionReviewRules.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+test('direct roster forces internal review even without the separate review flag', () => {
+  assert.equal(usesInternalReview({ ROSTER_DIRECT_SYNC: 'true' }), true);
+  assert.equal(usesInternalReview({ EXTENSION_REVIEW_SOURCE: 'internal' }), true);
+  assert.equal(usesInternalReview({}), false);
+});
+
 import vm from 'node:vm';
 import { parseReviewUrl, DEFAULT_REVIEW_SETTINGS, targetMatch, estimateReviewCost, validateReviewSettings,
   validateReviewResult, reviewMarkdown, reviewFingerprint, resolveReviewSpeakers } from '../src/services/extensionReviewRules.js';

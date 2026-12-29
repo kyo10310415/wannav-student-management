@@ -7,12 +7,14 @@ import { differenceInMonths, parseISO } from 'date-fns';
 
 const marker = 'SYNTHETIC_EXTERNAL_PRIVATE';
 let sequence = 0;
-async function fixture({ rows = [], fail = false } = {}) {
+async function fixture({ rows = [], fail = false, direct = false } = {}) {
   const logs = [], queries = [];
   const deps = { Hono, differenceInMonths, parseISO,
     console: Object.fromEntries(['log', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])),
     queryExternal: async (...args) => { queries.push(args); if (fail) throw Object.assign(new Error(marker), { cause: new Error(marker), config: { password: marker } }); return { rows }; } };
   const service = (await readFile(new URL('../src/services/externalDbService.js', import.meta.url), 'utf8'))
+    .replace("import { query } from '../db/connection.js';", `const process = { env: { ROSTER_DIRECT_SYNC: '${direct}' } };
+      const query = (...args) => deps.queryExternal(...args, 'local');`)
     .replace("import { queryExternal } from '../db/externalConnection.js';", 'const { queryExternal } = deps;')
     .replace("import { differenceInMonths, parseISO } from 'date-fns';", 'const { differenceInMonths, parseISO } = deps;');
   const key = 'externalPrivacyFixture' + sequence++;
@@ -42,6 +44,18 @@ test('external success retains mapping, count and SQL without student logs', asy
   assert.match(f.queries[0][0], /WHERE lesson_start_date IS NOT NULL/);
   assert.match(f.queries[0][0], /ORDER BY student_id/);
   safe(f);
+});
+
+test('direct mode only reads approved local dates, even on failure', async () => {
+  for (const fail of [false, true]) {
+    const f = await fixture({ direct: true, fail, rows: [{ student_id: marker, lesson_start_date: '2026-10-01' }] });
+    if (fail) await assert.rejects(f.api.fetchLessonStartDates);
+    else assert.deepEqual(await f.api.fetchLessonStartDates(), { [marker]: '2026-10-01' });
+    assert.equal(f.queries.length, 1);
+    assert.equal(f.queries[0].at(-1), 'local');
+    assert.match(f.queries[0][0], /FROM students\s+WHERE/);
+    safe(f);
+  }
 });
 
 test('external failure stays private at both service and HTTP boundaries', async () => {

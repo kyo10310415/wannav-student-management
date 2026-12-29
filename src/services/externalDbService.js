@@ -1,15 +1,19 @@
+import { query } from '../db/connection.js';
 import { queryExternal } from '../db/externalConnection.js';
 import { differenceInMonths, parseISO } from 'date-fns';
 
 /**
- * 外部DBからレッスン開始日を取得
+ * 切替後は承認済みの名簿から開始日を取得。障害時も旧キャッシュへ戻さない。
  * @returns {Promise<Object>} 学籍番号をキー、レッスン開始日を値とするオブジェクト
  */
 export async function fetchLessonStartDates() {
   try {
     console.log('[External DB] Fetching lesson start dates...');
     
-    const result = await queryExternal(
+    const result = process.env.ROSTER_DIRECT_SYNC === 'true'
+      ? await query(`SELECT student_id, lesson_start_date FROM students
+          WHERE lesson_start_date IS NOT NULL ORDER BY student_id`)
+      : await queryExternal(
       `SELECT student_id, lesson_start_date 
        FROM notion_students_cache 
        WHERE lesson_start_date IS NOT NULL 

@@ -1,6 +1,6 @@
 import { query } from '../db/connection.js';
 import { sendDiscordMessage } from '../services/discordService.js';
-import { resolveTutorBookingLink } from '../services/funnelDiscordService.js';
+import { resolveTutorBookingLink, usesProBookingLink } from '../services/funnelDiscordService.js';
 import { fetchStudentBroadcastInfo } from '../services/sheetsService.js';
 import { getJstDateParts } from '../services/tutorSatisfactionService.js';
 import { getBookingMonth, getBookingNotificationStudents, getChatUrls, isBookingUrl } from '../services/bookingNotificationService.js';
@@ -104,7 +104,9 @@ export async function sendMonthlyBookingNotifications({
   const chats = getChatUrls(await fetchContacts());
   for (const student of recipients) {
     const bookingLink = resolveTutorBookingLink(student);
-    if (!isBookingUrl(bookingLink.url)) {
+    // The shared form is verified for PRO only.
+    if (!isBookingUrl(bookingLink.url) || (!usesProBookingLink(student) &&
+        bookingLink.url === student.funnel_pro_booking_url?.trim())) {
       summary.skippedLink++;
       continue;
     }

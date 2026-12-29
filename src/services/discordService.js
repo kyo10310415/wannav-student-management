@@ -1,4 +1,5 @@
 import { Client, GatewayIntentBits, Partials } from 'discord.js';
+import { getChatUrls } from './bookingNotificationService.js';
 import { fetchLessonsForTomorrow } from './sheetsService.js';
 import { buildLessonReminderBody } from './lessonReminderContent.js';
 
@@ -108,14 +109,14 @@ export async function getStudentDiscordInfo(studentId) {
 /**
  * Send reminder message to Discord channel
  */
-export async function sendReminder(studentId, lessonInfo) {
+export async function sendReminder(studentId, lessonInfo, contact) {
   if (!isClientReady) {
     throw new Error('Discord client is not ready');
   }
 
   try {
     // Get student Discord info
-    const studentInfo = await getStudentDiscordInfo(studentId);
+    const studentInfo = contact ?? await getStudentDiscordInfo(studentId);
     
     if (!studentInfo.chatUrl) {
       console.warn("[Discord] Reminder skipped: no contact");
@@ -170,12 +171,18 @@ export async function sendDailyReminders() {
     const lessons = await fetchLessonsForTomorrow();
     
     console.log("[Discord] Lessons selected", lessons.length);
+    if (!lessons.length) return [];
+    const { fetchStudentBroadcastInfo } = await import('./sheetsService.js');
+    const chats = getChatUrls(await fetchStudentBroadcastInfo());
     
     const results = [];
     for (const lesson of lessons) {
       try {
-        await sendReminder(lesson.student_id, lesson);
-        results.push({ success: true, studentId: lesson.student_id });
+        const chat = chats.get(lesson.student_id);
+        const sent = chat && await sendReminder(lesson.student_id, lesson, {
+          chatUrl: chat.chatUrl, discordId: chat.mentionId
+        });
+        results.push({ success: sent === true, studentId: lesson.student_id });
       } catch (error) {
         console.error("[Discord] Individual reminder failed");
         results.push({ success: false, studentId: lesson.student_id, error: "Discord operation failed" });

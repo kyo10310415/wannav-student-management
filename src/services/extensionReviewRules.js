@@ -25,7 +25,11 @@ function checkKeys(value, allowed, status = 400) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) throw reviewError('未定義の項目または不正な構造を検出しました', status);
 }
 
-export async function resolveReviewPage(db, input, internal = process.env.EXTENSION_REVIEW_SOURCE === 'internal') {
+export function usesInternalReview(env = process.env) {
+  return env.ROSTER_DIRECT_SYNC === 'true' || env.EXTENSION_REVIEW_SOURCE === 'internal';
+}
+
+export async function resolveReviewPage(db, input, internal = usesInternalReview()) {
   if (!internal) return parseReviewUrl(input, 'notion');
   const id = String(input ?? '').trim().toUpperCase();
   if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(id) || id.length > 50) throw reviewError('学籍番号を入力してください');

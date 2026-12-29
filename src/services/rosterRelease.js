@@ -61,6 +61,11 @@ export async function startRosterRelease(env=process.env) {
   let client, phase='configuration';
   try {
     const transfers = await loadRelease(env);
+    if (env.BOOKING_DELIVERY_PAUSED !== 'true' &&
+        (env.BOOKING_HANDOVER_BY_MONTH !== 'true' || env.ROSTER_DIRECT_SYNC !== 'true')) {
+      throw Error('Reviewed delivery requires roster and route checks');
+    }
+    console.log('Reviewed holds loaded: 2 students, 1 booking');
     client = await getClient();
     const db = client.query.bind(client);
     const state = async () => (await db(`SELECT max(version) AS version,

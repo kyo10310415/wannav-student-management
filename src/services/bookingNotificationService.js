@@ -104,17 +104,30 @@ export function isBookingUrl(url) {
 
 export function getChatUrls(contacts) {
   const chats = new Map();
+  const owners = new Map();
+  const blocked = new Set();
+  function register(key, studentId) {
+    if (!owners.has(key)) owners.set(key, studentId);
+    else if (owners.get(key) !== studentId) {
+      blocked.add(owners.get(key));
+      blocked.add(studentId);
+    }
+  }
   for (const { studentId, chatUrl, discordId } of contacts) {
+    if (!studentId) continue;
+    const mentionId = getDiscordMentionId(discordId);
+    if (mentionId) register('user:' + mentionId, studentId);
     const channelId = chatUrl?.match(DISCORD_CHAT_URL)?.[1];
     if (!channelId) continue;
-    const mentionId = getDiscordMentionId(discordId);
+    register('channel:' + channelId, studentId);
     if (!chats.has(studentId)) {
       chats.set(studentId, { channelId, chatUrl, mentionId });
     } else if (chats.get(studentId)?.channelId !== channelId) {
       chats.set(studentId, null);
     } else if (chats.get(studentId).mentionId !== mentionId) {
-      chats.get(studentId).mentionId = null;
+      blocked.add(studentId);
     }
   }
+  for (const studentId of blocked) chats.set(studentId, null);
   return chats;
 }

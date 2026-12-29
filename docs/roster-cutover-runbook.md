@@ -2,6 +2,14 @@
 
 この手順は切替準備用。切替前に現行のDB、アプリのリリース、GASの版・トリガー・プロパティ、予約シートの復旧点を記録する。テストでは本番への書き込みとDiscord送信を無効にした隔離環境を使う。
 
+## 通常運用
+
+ROSTER_DIRECT_SYNC=true の間は開始日APIをWannaVの名簿、延長審査を顧客管理APIに固定する。同期が重なった場合、後続の定期処理は更新せず already-running を記録する。
+
+移行70・保留設定・引継ぎ経路を確認後、ROSTER_INSTALL=completed、BOOKING_HANDOVER_BY_MONTH=true の状態で BOOKING_DELIVERY_PAUSED=false にすると定期配信を再開する。TUTOR_UNRESERVED_ON の指定は停止中に限り有効。再停止は BOOKING_DELIVERY_PAUSED=true とし、単日許可も不要なら TUTOR_UNRESERVED_ON を空にする。
+
+同じDiscordユーザーIDまたはチャンネルが別の学籍番号にもある場合は、該当する予約案内・追加レッスン案内・前日Discord通知を見送る。月次の案内とリマインドでは、通常とPROの予約URLが同一の場合、通常プランへの送信を見送る（確認済みのPROフォームはPROプランにのみ使用）。修正後の次回配信で再判定し、過去分は自動再送しない。
+
 ## 1. 承認済み名簿の準備
 
 - リポジトリ外で保管する原本357名のCSVを ROSTER_STUDENT_HOLDS_CSV、研修中TutorのCSVを ROSTER_TUTOR_HOLDS_CSV に指定する。承認済みJSONを ROSTER_CUTOVER_FILE、承認時に別途記録したファイル全体のSHA-256を ROSTER_CUTOVER_SHA256 に指定する。両方未設定なら従来の357名保留が有効。片方だけ、改変、対象の増減はエラーになる。
