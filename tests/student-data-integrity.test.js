@@ -10,8 +10,7 @@ function extractFunction(source, name) {
   return source.slice(start, source.indexOf('\n}', start) + 2);
 }
 
-for (const path of ['src/services/notionService.js', 'gas-notion-cache-sync.js',
-  'docs/gas-cache-full-modified.gs', 'docs/gas-notion-cache-updated.js']) {
+for (const path of ['src/services/notionService.js', 'docs/gas-notion-cache-updated.js']) {
   test(`${path}: preserve text after formatting boundaries without adding separators`, async () => {
     const source = await readFile(new URL('../' + path, import.meta.url), 'utf8');
     const context = vm.createContext({});
@@ -28,44 +27,7 @@ for (const path of ['src/services/notionService.js', 'gas-notion-cache-sync.js',
   });
 }
 
-for (const path of ['gas-notion-cache-sync.js', 'docs/gas-cache-full-modified.gs']) {
-  test(`${path}: fetched page identity overrides the editable Notion URL`, async () => {
-    const source = await readFile(new URL('../' + path, import.meta.url), 'utf8');
-    const page = { id: '11111111-1111-1111-1111-111111111111', url: 'https://www.notion.so/11111111111111111111111111111111',
-      properties: { 'Notion URL': { type: 'url', url: 'https://www.notion.so/22222222222222222222222222222222' } } };
-    const context = vm.createContext({ NOTION_STUDENT_DB_ID: 'synthetic', NOTION_STUDENT_API_TOKEN: 'synthetic',
-      UrlFetchApp: { fetch: () => ({ getContentText: () => JSON.stringify({ results: [page], has_more: false }) }) },
-      Logger: { log() {} }, Utilities: { sleep() {} } });
-    vm.runInContext(extractFunction(source, 'getPropertyValue') + '\n' + extractFunction(source, 'fetchStudentsFromNotion'), context);
-    assert.equal(context.fetchStudentsFromNotion()[0].notion_url, page.url);
-    delete page.url;
-    assert.equal(context.fetchStudentsFromNotion()[0].notion_url, 'https://www.notion.so/11111111111111111111111111111111');
-  });
-}
-
-for (const path of ['gas-notion-cache-sync.js', 'docs/gas-cache-full-modified.gs']) {
-  for (const name of ['fetchStudentsFromNotion', 'fetchTutorsFromNotion']) {
-    test(`${path}: ${name} rejects failed or incomplete pagination before cache replacement`, async () => {
-      const source = await readFile(new URL('../' + path, import.meta.url), 'utf8');
-      for (const secondPage of [{ object: 'error', message: 'synthetic failure' },
-        { results: [], has_more: true }, { has_more: false }, { results: [] }, new Error('synthetic network failure')]) {
-        let requests = 0;
-        const context = vm.createContext({ NOTION_STUDENT_DB_ID: 'synthetic', NOTION_STUDENT_API_TOKEN: 'synthetic',
-          NOTION_TUTOR_DB_ID: 'synthetic', NOTION_TUTOR_API_TOKEN: 'synthetic', Logger: { log() {} }, Utilities: { sleep() {} },
-          UrlFetchApp: { fetch: () => {
-            const page = ++requests === 1 ? { results: [{ id: 'synthetic', properties: {} }], has_more: true, next_cursor: 'cursor' } : secondPage;
-            if (page instanceof Error) throw page;
-            return { getContentText: () => JSON.stringify(page) };
-          } } });
-        vm.runInContext(extractFunction(source, 'getPropertyValue') + '\n' + extractFunction(source, name), context);
-        assert.throws(() => context[name](), /全件取得できなかった/);
-        assert.equal(requests, 2);
-      }
-    });
-  }
-}
-
-async function syncFixture(students) {
+async function syncFixture(students, held) {
   const writes = [];
   const deps = { Hono, process: { env: { GOOGLE_CACHE_SHEET_ID: 'synthetic' } }, console: { log() {}, warn() {}, error() {} },
     query: async (sql, params) => { writes.push({ sql, params }); return { rows: [] }; },
@@ -74,6 +36,11 @@ async function syncFixture(students) {
     fetchSuspensionMonthsMap: async () => ({}), fetchStudentTextTypeMap: async () => new Map(),
     calculateStudentLessonStats: async () => ({}), calculateContinuedMonths: () => 0,
     normalizeStudentTextTypeStudentId: id => id };
+  if (held) {
+    deps.process.env.ROSTER_STUDENT_HOLDS_CSV = 'synthetic';
+    deps.readFile = async () => 'synthetic';
+    deps.readStudentHolds = () => held;
+  }
   const source = (await readFile(new URL('../src/routes/students.js', import.meta.url), 'utf8'))
     .replace(/^import[\s\S]*?;\r?\n/gm, '');
   globalThis.studentIntegrityFixture = deps;
@@ -85,6 +52,12 @@ async function syncFixture(students) {
     return { response, result: await response.json(), writes };
   } finally { delete globalThis.studentIntegrityFixture; }
 }
+
+test('the sheet sync leaves held students untouched even if auxiliary columns are empty', async () => {
+  const {result,writes} = await syncFixture([{student_id:'HELD'}, {student_id:'OPEN'}], new Set(['HELD']));
+  assert.equal(result.count,1);
+  assert.deepEqual(writes.filter(x=>x.sql.includes('INSERT INTO students')).map(x=>x.params[0]),['OPEN']);
+});
 
 test('duplicated student IDs never choose a page or status based on cache order', async () => {
   const duplicates = [

@@ -26,14 +26,9 @@
 中央管理アプリのRenderに `LEARNING_DATABASE_URL` を設定する。既存の `DATABASE_URL` は変更しない。
 WannaV_EPと同じワークスペース・リージョンのInternal Database URLを利用可能。
 接続は最大1本、接続10秒・クエリ15秒でタイムアウト。読み取り専用の接続設定を使用する。
-専用DBユーザーに次の必要列だけSELECT権限を付与することを推奨する。
-
-- users: id, role
-- student_profiles: user_id, notion_page_id
-- notion_students: notion_page_id, student_number
-- user_progress: user_id, last_watched_at
-
-ログインIDは変更可能なので `users.username` を照合キーにせず、プロフィール経由の `notion_students.student_number` を使う。
+切替前にWannaV_EPで中央管理の同期と `public.wannav_learning_activity` の作成を確認する。
+専用DBユーザーは同ビューの学籍番号と最終視聴日時だけをSELECTする。
+学籍番号は中央管理の同期済み名簿を使用する。変更できるログインIDからは推定しない。
 同じ学籍番号に複数アカウントが対応する場合は集計対象から外し未取得にする。
 アカウントあり・履歴なしは14日間視聴なし。接続失敗・照合不可は未取得で、0件とは区別する。
 最終視聴日時は教材閲覧・視聴進捗・クイズ操作でも更新され得る既存の日時であり、厳密な動画再生時間ではない。

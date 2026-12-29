@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -10,7 +11,7 @@ let sequence=0;
 async function fixture(role='admin') {
   const queries=[],notifications=[],authQueries=[];
   const actor={id:7,role,employee_id:'E7',tutor_name:'Synthetic Tutor',notion_name:'Synthetic Tutor',email:'synthetic@example.invalid',must_change_password:false};
-  const deps={Hono,query:async(sql,params)=>{queries.push({sql,params});return {rows:sql.includes('SELECT *')?[{id:42,deadline:'2099-01-01T00:00:00Z',status:'pending'}]:[{id:42,...normal}]};},notifyHelperRequestCreated:async row=>notifications.push(row)};
+  const deps = { studentProfileLinks, Hono,query:async(sql,params)=>{queries.push({sql,params});return {rows:sql.includes('SELECT *')?[{id:42,deadline:'2099-01-01T00:00:00Z',status:'pending'}]:[{id:42,...normal}]};},notifyHelperRequestCreated:async row=>notifications.push(row)};
   let source=await readFile(new URL('../src/routes/helper-requests.js',import.meta.url),'utf8');
   source=source.replace(/import \{\s*([^}]+)\} from '[^']+';/g,(_,names)=>`const {${names}}=deps;`);
   const key='helperFields'+sequence++;globalThis[key]=deps;let route;

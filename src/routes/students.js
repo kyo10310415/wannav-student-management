@@ -1,6 +1,8 @@
+import { studentProfileLinks } from '../services/studentProfileLinks.js';
 import { Hono } from 'hono';
+import { readFile } from 'node:fs/promises';
+import { readStudentHolds } from '../services/rosterHolds.js';
 import { query } from '../db/connection.js';
-import { fetchStudents } from '../services/notionService.js';
 import { fetchStudentsFromCache, fetchProgressFromCache, getCacheSyncTime, getSpreadsheetMetadata } from '../services/cacheService.js';
 import { fetchWanamiUsageCount, fetchWanamiUsageHistory, fetchAllWanamiUsageCounts, fetchSuspensionMonthsMap, fetchStudentTextTypeMap } from '../services/sheetsService.js';
 import { normalizeStudentTextTypeStudentId } from '../services/studentTextTypeService.js';
@@ -69,7 +71,7 @@ app.get('/', async (c) => {
     
     return c.json({
       success: true,
-      data: studentsWithStats,
+      data: await studentProfileLinks(studentsWithStats, query),
       count: studentsWithStats.length
     });
   } catch (error) {
@@ -87,6 +89,10 @@ app.get('/', async (c) => {
  */
 app.get('/sync', async (c) => {
   try {
+    if (process.env.ROSTER_DIRECT_SYNC === 'true' ||
+        (process.env.ROSTER_BACKGROUND_ONLY === 'true' && !c.get('internalRequest'))) {
+      return c.json({ success: true, count: 0, errors: 0, backgroundOnly: true });
+    }
     const cacheSpreadsheetId = process.env.GOOGLE_CACHE_SHEET_ID || process.env.GOOGLE_SHEET_ID;
     
     if (!cacheSpreadsheetId) {
@@ -197,10 +203,16 @@ app.get('/sync', async (c) => {
       console.warn(`Skipping ${duplicateStudentIdCount} duplicated student IDs; preserving existing DB records`);
     }
 
+    // A retained student must not be overwritten by defaults from an incomplete auxiliary sheet.
+    let heldIds;
+    if (process.env.ROSTER_STUDENT_HOLDS_CSV) {
+      heldIds = readStudentHolds(await readFile(process.env.ROSTER_STUDENT_HOLDS_CSV, 'utf8'));
+    }
     // Filter out students without student_id and every row of a duplicated ID.
     const skippedStudents = [];
     const validStudents = students.filter(student => {
-      if (!student.student_id || studentIdCounts.get(student.student_id) > 1) {
+      if (!student.student_id || heldIds?.has(String(student.student_id).trim().toUpperCase()) ||
+          studentIdCounts.get(student.student_id) > 1) {
         skippedStudents.push({
           name: student.name || 'Unknown',
           status: student.status,
@@ -328,10 +340,9 @@ app.get('/sync', async (c) => {
     // 物理削除すると再同期でPRO開始月などアプリ独自の入力値が失われる。
     const deletedCount = 0;
     try {
-      const cacheStudentIds = validStudents.map(s => s.student_id);
       const dbStudentsResult = await query('SELECT student_id FROM students');
       const dbStudentIds = dbStudentsResult.rows.map(r => r.student_id);
-      const missingStudents = dbStudentIds.filter(id => !cacheStudentIds.includes(id));
+      const missingStudents = dbStudentIds.filter(id => !studentIdCounts.has(id));
       if (missingStudents.length > 0) {
         console.warn(`Cache missing ${missingStudents.length} students; preserving existing DB records and manually entered values`);
       }
@@ -375,7 +386,7 @@ app.get('/tutor/:tutorName', async (c) => {
     
     return c.json({
       success: true,
-      data: result.rows,
+      data: await studentProfileLinks(result.rows, query),
       count: result.rows.length
     });
   } catch (error) {
@@ -444,7 +455,7 @@ app.get('/:id', async (c) => {
     
     return c.json({
       success: true,
-      data: result.rows[0]
+      data: (await studentProfileLinks(result.rows, query))[0]
     });
   } catch (error) {
     console.error('Error fetching student:');

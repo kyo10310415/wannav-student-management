@@ -6,7 +6,7 @@ import {installApiAccess} from '../src/security/apiAccess.js';
 const headers={Authorization:'Bearer '+'a'.repeat(64)};
 const row=id=>({calendar_event_id:id,student_id:'SYNTHETIC',tutor_email:'synthetic@example.test',tutor_name:'Synthetic',lesson_date:'2026-10-30',title:'Updated'});
 let sequence=0;
-async function fixture({sheet=[row('ONE')],deleted=[],deletionReadFail=false,deletionWriteFail=false,failAt=0,failSql,connectFail=false,rollbackFail=false,role='leader'}={}){
+async function fixture({sheet=[row('ONE')],deleted=[],deletionReadFail=false,deletionWriteFail=false,failAt=0,failSql,connectFail=false,rollbackFail=false,role='leader',fallback=false}={}){
  const state={rows:new Map([['ONE','Original'],['OMITTED','Keep']]),staged:null,calls:[],writes:0,releases:0,acquired:0,failAt,failSql};
  const query=async(sql,params)=>{state.calls.push([sql,params]);if(sql.includes('FROM students s'))return{rows:[{student_id:'SYNTHETIC',tutor_email:'synthetic@example.test'}]};if(sql.startsWith('SELECT * FROM lessons WHERE lesson_date'))return{rows:[...state.rows].map(([calendar_event_id,title])=>({calendar_event_id,title,student_id:'SYNTHETIC',lesson_date:'2026-10-30'}))};throw Error('Unexpected nontransaction query')};
  const client={query:async(sql,params)=>{
@@ -20,11 +20,39 @@ async function fixture({sheet=[row('ONE')],deleted=[],deletionReadFail=false,del
  },release(){state.releases++}};
  const deps={Hono,query,getClient:async()=>{state.acquired++;if(connectFail)throw Error('PRIVATE_SENTINEL');return client},process:{env:{GOOGLE_SHEET_ID:'synthetic'}},console:{log(){},warn(){},error(){}},fetchLessonsFromSheet:async()=>sheet,getLastSyncTime:async()=>({lastSync:'synthetic'}),fetchLessonsForMonth:async()=>[]};
  deps.fetchDeletedLessonIdsFromSheet=async()=>{if(deletionReadFail)throw Error('PRIVATE_SENTINEL');return deleted};
+ if(fallback){
+  deps.process.env.CALENDAR_HANDOVER_IMPORT='true';
+  deps.loadHandoverCalendars=async(_,map)=>{map.set('SYNTHETIC',{email:'synthetic@example.test',handover:true});};
+ }
  const source=(await readFile(new URL('../src/routes/lessons.js',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'');
  const key='atomicLessonSync'+sequence++;globalThis[key]=deps;let routes;
  try{routes=(await import('data:text/javascript;base64,'+Buffer.from(`const {${Object.keys(deps).join(',')}}=globalThis[${JSON.stringify(key)}];\n`+source).toString('base64'))).default}finally{delete globalThis[key]}
  const app=new Hono();installApiAccess(app,{db:async()=>({rows:[{id:7,email:'synthetic@example.test',role,must_change_password:false}]})});app.route('/api/lessons',routes);return{app,state};
 }
+test('a reviewed calendar is used only for its scoped lessons with matching calendar evidence',async()=>{
+ const f=await fixture({sheet:[
+  {...row('MATCH'),tutor_email:'next@example.test'},row('OLD'),
+  {...row('MISSING'),tutor_email:''},{...row('OUTSIDE'),lesson_date:'2026-11-01'}
+ ]});
+ const app=new Hono();
+ app.use('*',async(c,next)=>{
+  c.set('reviewedHandover',{calendarFor:l=>l.lesson_date==='2026-10-30'
+    ? {email:'next@example.test',handover:true} : undefined});
+  await next();
+ });
+ app.route('/',f.app);
+ const response=await app.request('/api/lessons/sync-from-sheet',{headers});
+ assert.equal(response.status,200);
+ assert.equal(f.state.writes,2);
+ assert.ok(f.state.rows.has('MATCH') && f.state.rows.has('OUTSIDE'));
+});
+test('handover import requires an explicit matching calendar', async()=>{
+ const f=await fixture({fallback:true,sheet:[row('MATCH'),{...row('MISSING'),tutor_email:''},{...row('OTHER'),tutor_email:'other@example.test'}]});
+ const response=await f.app.request('/api/lessons/sync-from-sheet',{headers});
+ assert.equal(response.status,200);
+ assert.equal(f.state.writes,1);
+ assert.ok(f.state.rows.has('MATCH'));
+});
 test('nonempty partial Sheet updates present rows and keeps omitted lessons without cleanup SQL',async()=>{
  const f=await fixture();const response=await f.app.request('/api/lessons/sync-from-sheet',{headers});assert.equal(response.status,200);const data=await response.json();assert.equal(data.count,1);assert.equal(data.deleted,0);assert.equal(data.cleanup_skipped,false);
  assert.deepEqual([...f.state.rows],[['ONE','Updated'],['OMITTED','Keep']]);assert.equal(f.state.releases,1);assert.deepEqual(f.state.calls.filter(([sql])=>['BEGIN','COMMIT','ROLLBACK'].includes(sql)).map(([sql])=>sql),['BEGIN','COMMIT']);assert.equal(f.state.calls.some(([sql])=>/DELETE|SELECT calendar_event_id/.test(sql)),false);

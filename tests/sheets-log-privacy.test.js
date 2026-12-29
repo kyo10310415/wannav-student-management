@@ -29,7 +29,9 @@ async function fixture({ rows = [], valueRanges = [], fail = false, credentials 
   let source = await readFile(new URL('../src/services/sheetsService.js', import.meta.url), 'utf8');
   source = source.replace("import { google } from 'googleapis';", 'const google = deps.google;')
     .replace("import { buildStudentTextTypeMap } from './studentTextTypeService.js';", 'const buildStudentTextTypeMap = deps.buildStudentTextTypeMap;')
-    .replace("await import('../db/connection.js')", '({ query: deps.query })');
+    .replace("await import('../db/connection.js')", '({ query: deps.query })')
+    .replace("await import('./calendarHandover.js')", 'deps.handover')
+    .replace("await import('./lessonOccurrences.js')", 'deps.occurrences');
   assert.equal(source.includes('import('), false);
   const key = 'sheetsPrivacyFixture' + sequence++;
   globalThis[key] = deps;
@@ -113,8 +115,8 @@ test('metadata and empty source results preserve their existing contracts', asyn
 
 test('lesson and tomorrow mapping keeps private payloads in return values only', async () => {
   const jst = new Date(Date.now() + 9 * 3600000);
-  jst.setDate(jst.getDate() + 1);
-  const date = `${jst.getFullYear()}/${jst.getMonth() + 1}/${jst.getDate()} 10:00:00`;
+  jst.setUTCDate(jst.getUTCDate() + 1);
+  const date = `${jst.getUTCFullYear()}/${jst.getUTCMonth() + 1}/${jst.getUTCDate()} 10:00:00`;
   const row = [marker, marker, marker, marker, date, marker + 'レッスン', marker, marker, '', '10:00'];
   const f = await fixture({ rows: [row, [marker, '', marker]] });
   const lessons = await f.api.fetchLessonsFromSheet(marker);

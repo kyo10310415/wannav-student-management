@@ -3,6 +3,7 @@ import { query, getClient } from '../db/connection.js';
 import { fetchLessonsForMonth } from '../services/calendarService.js';
 import { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } from '../services/sheetsService.js';
 import { getBookingMonth } from '../services/bookingNotificationService.js';
+import { loadHandoverCalendars } from '../services/calendarHandover.js';
 
 const app = new Hono();
 
@@ -76,6 +77,10 @@ app.get('/sync/:year/:month', async (c) => {
       }
     });
     
+    let assignments = c.get?.('reviewedHandover');
+    if (process.env.BOOKING_HANDOVER_BY_MONTH === 'true' || process.env.CALENDAR_HANDOVER_IMPORT === 'true') {
+      assignments = await loadHandoverCalendars(query, studentTutorMap, studentTutorMapping.rows, process.env) ?? assignments;
+    }
     console.log(`Built student-tutor mapping for ${studentTutorMap.size} students`);
     
     // Get tutor emails for calendar ID mapping
@@ -93,7 +98,8 @@ app.get('/sync/:year/:month', async (c) => {
     
     for (const lesson of lessons) {
       // Check if this lesson belongs to the student's homeroom tutor
-      const studentTutor = studentTutorMap.get(lesson.student_id);
+      const assigned = assignments?.calendarFor(lesson);
+      const studentTutor = assigned === undefined ? studentTutorMap.get(lesson.student_id) : assigned;
       
       if (!studentTutor) {
         unmatchedStudents++;
@@ -102,6 +108,10 @@ app.get('/sync/:year/:month', async (c) => {
       
       // Verify that the lesson's calendar matches the student's homeroom tutor
       // lesson.tutor_calendar_id should match studentTutor.email
+      if (studentTutor.handover && !lesson.tutor_calendar_id) {
+        mismatchedTutors++;
+        continue;
+      }
       if (lesson.tutor_calendar_id && studentTutor.email) {
         if (lesson.tutor_calendar_id.toLowerCase() !== studentTutor.email.toLowerCase()) {
           mismatchedTutors++;
@@ -329,8 +339,18 @@ app.get('/sync-from-sheet', async (c) => {
     }
 
     let deletedEventIds = [];
+    let migrateSeriesSlot;
+    let cancellations = [];
     let cleanupSkipped = false;
-    try {
+    if (process.env.BOOKING_HANDOVER_BY_MONTH === 'true') {
+      const { getSheets } = await import('../services/sheetsService.js');
+      const occurrences = await import('../services/lessonOccurrences.js');
+      const { loadOccurrences } = occurrences;
+      migrateSeriesSlot = occurrences.migrateSeriesSlot;
+      const resolved = await loadOccurrences(getSheets(), spreadsheetId, lessons, query);
+      lessons = resolved.lessons.filter(lesson => !lesson.reminderTutor);
+      cancellations = resolved.cancellations;
+    } else try {
       deletedEventIds = await fetchDeletedLessonIdsFromSheet(spreadsheetId);
     } catch {
       // Failure to read deletion evidence must not turn source omission into deletion.
@@ -361,6 +381,10 @@ app.get('/sync-from-sheet', async (c) => {
       }
     });
     
+    let assignments = c.get?.('reviewedHandover');
+    if (process.env.BOOKING_HANDOVER_BY_MONTH === 'true' || process.env.CALENDAR_HANDOVER_IMPORT === 'true') {
+      assignments = await loadHandoverCalendars(query, studentTutorMap, studentTutorMapping.rows, process.env) ?? assignments;
+    }
     console.log(`Built student-tutor mapping for ${studentTutorMap.size} students`);
     
     let validLessons = 0;
@@ -373,7 +397,8 @@ app.get('/sync-from-sheet', async (c) => {
     
     for (const lesson of lessons) {
       // Check if student exists and has a tutor
-      const studentTutor = studentTutorMap.get(lesson.student_id);
+      const assigned = assignments?.calendarFor(lesson);
+      const studentTutor = assigned === undefined ? studentTutorMap.get(lesson.student_id) : assigned;
       
       if (!studentTutor) {
         unmatchedStudents++;
@@ -381,6 +406,10 @@ app.get('/sync-from-sheet', async (c) => {
       }
       
       // Verify tutor email matches
+      if (studentTutor.handover && !lesson.tutor_email) {
+        mismatchedTutors++;
+        continue;
+      }
       if (lesson.tutor_email && studentTutor.email) {
         if (lesson.tutor_email.toLowerCase() !== studentTutor.email.toLowerCase()) {
           mismatchedTutors++;
@@ -390,6 +419,7 @@ app.get('/sync-from-sheet', async (c) => {
       
       // Insert lesson
       try {
+        if (migrateSeriesSlot) await migrateSeriesSlot(client, lesson);
         await client.query(
           `INSERT INTO lessons 
             (calendar_event_id, student_id, tutor_name, lesson_date, title, description, meet_link, lesson_time, updated_at)
@@ -427,6 +457,14 @@ app.get('/sync-from-sheet', async (c) => {
     console.log(`Validation results: ${validLessons} valid, ${invalidLessons} invalid, ${unmatchedStudents} unmatched, ${mismatchedTutors} tutor mismatches`);
     
     let deletedCount = 0;
+    if (cancellations.length) {
+      const removed = await client.query(`
+        DELETE FROM lessons l USING jsonb_to_recordset($1::jsonb) AS d(id text,day date,slot text)
+        WHERE l.calendar_event_id=d.id AND l.lesson_date::date=d.day
+          AND (d.slot IS NULL OR l.lesson_time IS NULL OR left(l.lesson_time::text,5)=d.slot)
+        RETURNING l.calendar_event_id`, [JSON.stringify(cancellations)]);
+      deletedCount += removed.rows.length;
+    }
     // Explicit history wins even if the same event is present in the current source.
     // Do not compare against current reservations or delete merely omitted events.
     for (let i = 0; i < deletedEventIds.length; i += 100) {

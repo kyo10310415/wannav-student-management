@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../services/studentProfileLinks.js';
 import { Hono } from 'hono';
 import { loadProAssignments } from '../services/proAssignmentService.js';
 import { classifyHandoverExport, buildHandoverExportLists, HANDOVER_EXPORT_HEADER } from '../services/handoverExportService.js';
@@ -8,7 +9,10 @@ import { STUDENT_LESSON_PROGRESS_JOIN } from '../services/lessonReportService.js
 
 const app = new Hono();
 app.get('/pro-assignments', async c => {
-  try { return c.json(await loadProAssignments()); }
+  try {
+    const result = await loadProAssignments();
+    return c.json({ ...result, data: await studentProfileLinks(result.data, query) });
+  }
   catch {
     console.error('[Handover] PRO assignment lookup failed');
     return c.json({ success: false, error: 'PRO割り振り対象または希望カリキュラムを取得できませんでした。延長管理との連携とフォームの共有設定を確認してください。' }, 503);
@@ -73,7 +77,7 @@ app.get('/students', async (c) => {
     `);
 
     // 今月残りレッスン数を付加
-    const data = result.rows.map(row => ({
+    const data = (await studentProfileLinks(result.rows, query)).map(row => ({
       ...row,
       remaining_lessons: remainingMap[row.student_id] || 0
     }));
@@ -92,7 +96,10 @@ app.get('/students', async (c) => {
 app.put('/students/:studentId/assignment', async (c) => {
   try {
     const studentId = c.req.param('studentId');
-    const { handover_tutor_name } = await c.req.json();
+    const { handover_tutor_name, assignment_month = 'next' } = await c.req.json();
+    if (!isValidNewAssignmentMonth(assignment_month)) {
+      return c.json({ success: false, error: 'Invalid assignment month' }, 400);
+    }
 
     if (!studentId) {
       return c.json({ success: false, error: 'Invalid student ID' }, 400);
@@ -100,15 +107,16 @@ app.put('/students/:studentId/assignment', async (c) => {
 
     // Upsert: insert or update
     const result = await query(
-      `INSERT INTO handover_assignments (student_id, handover_tutor_name, assigned_at, updated_at)
-       VALUES ($1, $2, NOW(), NOW())
+      `INSERT INTO handover_assignments (student_id, handover_tutor_name, assigned_at, updated_at, booking_month)
+       VALUES ($1, $2, NOW(), NOW(), $3::date)
        ON CONFLICT (student_id)
        DO UPDATE SET
          handover_tutor_name = EXCLUDED.handover_tutor_name,
+         booking_month = EXCLUDED.booking_month,
          assigned_at = NOW(),
          updated_at  = NOW()
        RETURNING *`,
-      [studentId, handover_tutor_name || null]
+      [studentId, handover_tutor_name || null, getNewAssignmentMonthWindow(assignment_month).startDate]
     );
 
     loadProAssignments.clear();
@@ -342,7 +350,7 @@ app.get('/new-assignments', async (c) => {
       ORDER BY s.lesson_start_date ASC, s.student_id ASC
     `, [targetMonth.startDate, targetMonth.endDate]);
 
-    const data = result.rows.map(row => ({
+    const data = (await studentProfileLinks(result.rows, query)).map(row => ({
       ...row,
       remaining_lessons: remainingMap[row.student_id] || 0
     }));
@@ -467,7 +475,7 @@ app.post('/export', async (c) => {
     // PRO eligibility is authoritative; fail the export rather than publish incomplete lists.
     loadProAssignments.clear();
     const proResult = await loadProAssignments();
-    const allRows = classifyHandoverExport(handoverResult.rows, newAssignResult.rows, proResult.data);
+    const allRows = await studentProfileLinks(classifyHandoverExport(handoverResult.rows, newAssignResult.rows, proResult.data), query);
     if (!allRows.length) return c.json({ success: false, error: '割り振り先を設定した対象生徒がいません。' }, 400);
 
     // Tutor名一覧を収集

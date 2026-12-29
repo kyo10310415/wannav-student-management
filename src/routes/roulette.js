@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../services/studentProfileLinks.js';
 import { Hono } from 'hono';
 import { getPool } from '../db/connection.js';
 import crypto from 'crypto';
@@ -303,9 +304,10 @@ app.post('/spin', async (c) => {
     // 当たりの場合、Discord通知を送信
     if (result === '当たり') {
       try {
-        // Generate Notion URL
-        let notionUrl = achievement.notion_url;
-        if (!notionUrl && achievement.notion_page_id) {
+        const [profile] = await studentProfileLinks([achievement], pool.query.bind(pool));
+        const label = profile.customer_link_mode ? '顧客管理' : 'Notion';
+        let notionUrl = profile.notion_url;
+        if (!profile.customer_link_mode && !notionUrl && achievement.notion_page_id) {
           notionUrl = `https://www.notion.so/${achievement.notion_page_id.replace(/-/g, '')}`;
         }
 
@@ -321,8 +323,8 @@ app.post('/spin', async (c) => {
               inline: false
             },
             {
-              name: '📝 Notionリンク',
-              value: notionUrl ? `[Notionページを開く](${notionUrl})` : 'Notionリンクなし',
+              name: `📝 ${label}リンク`,
+              value: notionUrl ? `[${label}ページを開く](${notionUrl})` : `${label}リンクなし`,
               inline: false
             },
             {
@@ -667,9 +669,9 @@ app.get('/winners', async (c) => {
     }
 
     // Build Notion URLs
-    const winners = result.rows.map(row => {
+    const winners = (await studentProfileLinks(result.rows, pool.query.bind(pool))).map(row => {
       let notionUrl = row.notion_url;
-      if (!notionUrl && row.notion_page_id) {
+      if (!row.customer_link_mode && !notionUrl && row.notion_page_id) {
         notionUrl = `https://www.notion.so/${row.notion_page_id.replace(/-/g, '')}`;
       }
 
@@ -679,6 +681,7 @@ app.get('/winners', async (c) => {
         studentName: row.student_name,
         homeroom_tutor: row.homeroom_tutor,
         notionUrl,
+        customer_link_mode: row.customer_link_mode,
         discordUrl: row.discord_url,
         probability: row.probability,
         achievementType: row.achievement_type,
@@ -866,9 +869,9 @@ app.get('/losers', async (c) => {
       `);
     }
 
-    const losers = result.rows.map(row => {
+    const losers = (await studentProfileLinks(result.rows, pool.query.bind(pool))).map(row => {
       let notionUrl = row.notion_url;
-      if (!notionUrl && row.notion_page_id) {
+      if (!row.customer_link_mode && !notionUrl && row.notion_page_id) {
         notionUrl = `https://www.notion.so/${row.notion_page_id.replace(/-/g, '')}`;
       }
 
@@ -878,6 +881,7 @@ app.get('/losers', async (c) => {
         studentName: row.student_name,
         homeroom_tutor: row.homeroom_tutor,
         notionUrl,
+        customer_link_mode: row.customer_link_mode,
         probability: row.probability,
         achievementType: row.achievement_type,
         achievementDate: row.achievement_date,
@@ -931,9 +935,9 @@ app.get('/unopened', async (c) => {
       ORDER BY sa.student_id, sa.notified_at DESC
     `);
 
-    const unopened = result.rows.map(row => {
+    const unopened = (await studentProfileLinks(result.rows, pool.query.bind(pool))).map(row => {
       let notionUrl = row.notion_url;
-      if (!notionUrl && row.notion_page_id) {
+      if (!row.customer_link_mode && !notionUrl && row.notion_page_id) {
         notionUrl = `https://www.notion.so/${row.notion_page_id.replace(/-/g, '')}`;
       }
 
@@ -945,6 +949,7 @@ app.get('/unopened', async (c) => {
         studentName: row.student_name,
         homeroom_tutor: row.homeroom_tutor,
         notionUrl,
+        customer_link_mode: row.customer_link_mode,
         probability,
         achievementType: row.achievement_type,
         achievementDate: row.achievement_date,

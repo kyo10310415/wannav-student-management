@@ -12,6 +12,8 @@ const app = new Hono();
  * Manually trigger daily reminders
  */
 app.post('/send', async (c) => {
+  if (process.env.BOOKING_DELIVERY_PAUSED === 'true')
+    return c.json({ success: false, error: 'Reminders paused' }, 503);
   try {
     const results = await sendDailyReminders();
     

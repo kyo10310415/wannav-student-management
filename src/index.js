@@ -1,4 +1,5 @@
 import {installVnetTalents} from './integrations/vnetTalents.js';
+import { installRosterExport } from './integrations/rosterExport.js';
 import 'dotenv/config';
 import { autoLessonReport } from './jobs/autoLessonReport.js';
 import { captureTutorMonthSnapshot } from './services/tutorMonthSnapshotService.js';
@@ -81,6 +82,11 @@ import { minutesAutoGenerate } from './jobs/minutesAutoGenerate.js';
 import { recoverPendingBroadcastJobs } from './services/broadcastService.js';
 import { startDiscordReplyMonitor, checkDiscordReplyAlerts } from './services/discordReplyMonitor.js';
 
+if (process.env.ROSTER_RELEASE_SHA256) {
+  const { startRosterRelease } = await import('./services/rosterRelease.js');
+  await startRosterRelease();
+}
+
 const chatgptProvisionedOAuth = process.env.CHATGPT_PROVISION_OAUTH === 'true'
   ? await provisionOAuth({pool:getPool(),password:process.env.CHATGPT_OAUTH_RUNTIME_PASSWORD,connectionString:process.env.DATABASE_URL})
   : null;
@@ -92,6 +98,7 @@ cron.schedule('*/5 * * * *', () => {
 
 const app = new Hono();
 installVnetTalents(app,{db:query});
+installRosterExport(app, { db: query });
 // First delivery at 10:00 JST, then catch late reservations / missed runs until midnight.
 cron.schedule('0 10-23 * * *', () => sendExtensionLessonReminders(), { timezone: 'Asia/Tokyo' });
 
@@ -230,6 +237,11 @@ console.log('Students & Tutors auto-sync: ENABLED (runs every hour)');
 cron.schedule('0 * * * *', async () => {
   console.log('Running students & tutors auto-sync...');
   try {
+    if (process.env.ROSTER_DIRECT_SYNC === 'true') {
+      const { syncDirectRoster } = await import('./services/directRoster.js');
+      console.log('Direct roster sync', await syncDirectRoster());
+      return;
+    }
     const [studentsRes, tutorsRes] = await Promise.all([
       internalFetch('/api/students/sync'),
       internalFetch('/api/tutors/sync')
@@ -250,7 +262,7 @@ cron.schedule('0 * * * *', async () => {
 // Schedule daily reminders (runs at 17:00 JST every day)
 // With timezone: 'Asia/Tokyo', cron expression is interpreted in JST
 // Can be disabled by setting DISCORD_REMINDERS_ENABLED=false
-if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
+if (process.env.DISCORD_REMINDERS_ENABLED !== 'false' && process.env.BOOKING_DELIVERY_PAUSED !== 'true') {
   console.log('Discord automatic reminders: ENABLED (17:00 JST daily)');
   cron.schedule('0 17 * * *', async () => {
     console.log('Running daily reminder task at 17:00 JST...');
@@ -286,7 +298,11 @@ if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
     }
   }, { timezone: 'Asia/Tokyo' });
 } else {
-  console.log('Discord automatic reminders: DISABLED (DISCORD_REMINDERS_ENABLED=false)');
+  console.log('Booking and daily reminders paused');
+  if (process.env.DISCORD_REMINDERS_ENABLED !== 'false') {
+    cron.schedule('0 17 15 * *', () => sendTutorBookingNotifications().catch(() =>
+      console.error('[Tutor Booking] Calendar check failed')), { timezone: 'Asia/Tokyo' });
+  }
 }
 
 // Schedule helper request expiration check (runs every hour)

@@ -1,3 +1,4 @@
+import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ const student = { student_id: marker, name: marker, notion_page_id: marker, stat
 async function fixture({ query = async () => ({ rows: [student] }), students = [student], configured = true, fail = [] } = {}) {
   const logs = [], queries = [], calls = [], dates = [];
   const wrap = (name, result) => async (...args) => { calls.push({ name, args }); if (fail.includes(name)) throw failure(); return result; };
-  const deps = { Hono, process: { env: configured ? { GOOGLE_CACHE_SHEET_ID: marker } : {} },
+  const deps = { studentProfileLinks, Hono, process: { env: configured ? { GOOGLE_CACHE_SHEET_ID: marker } : {} },
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])),
     query: async (sql, params) => { queries.push({ sql, params }); return query(sql, params); },
     fetchStudents: wrap('notion', []), fetchStudentsFromCache: wrap('students', students), fetchProgressFromCache: wrap('progress', { [marker]: 7 }),

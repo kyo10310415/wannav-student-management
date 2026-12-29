@@ -1,6 +1,4 @@
-// Google Apps Script: Notionデータをスプレッドシートにキャッシュ
-// 生徒データ、Tutorデータ、レッスン進捗データを同期
-// YouTubeチャンネルID と X ID の取得機能を追加
+// 定期同期は進捗と満足度のみ。旧名簿出力は手動比較専用。
 
 // ========== 設定 ==========
 
@@ -22,59 +20,44 @@ const STUDENTS_SHEET_NAME = '生徒データ';
 const TUTORS_SHEET_NAME = 'Tutorデータ';
 const PROGRESS_SHEET_NAME = 'レッスン進捗データ';
 
-// Notion API設定
-const NOTION_STUDENT_API_TOKEN = '';
-const NOTION_STUDENT_DB_ID = '';
-const NOTION_TUTOR_API_TOKEN = '';
-const NOTION_TUTOR_DB_ID = '';
-
 // ========== メイン同期関数 ==========
 
-/**
- * すべてのデータを同期（1日1回実行）
- */
+// Fetch the protected student and Tutor snapshots together, before writing either sheet.
+function readProtectedRoster_() {
+  const token = PropertiesService.getScriptProperties().getProperty('ROSTER_EXPORT_TOKEN');
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(token || '')) throw new Error('名簿照合の認証設定を確認してください');
+  const response = UrlFetchApp.fetch('https://wannav-student-management.onrender.com/integrations/roster/v1/cache', {
+    headers: { Authorization: 'Bearer ' + token }, followRedirects: false, muteHttpExceptions: true
+  });
+  if (response.getResponseCode() !== 200) throw new Error('名簿取得失敗。既存データを保持します');
+  let data;
+  try { data = JSON.parse(response.getContentText()); } catch (_) { throw new Error('名簿形式が不正です'); }
+  const complete = (rows, count, key) => Array.isArray(rows) && rows.length === count &&
+    rows.every(row => row && typeof row[key] === 'string' && row[key].trim() && row.name) &&
+    new Set(rows.map(row => row[key].trim())).size === count;
+  if (!data || data.version !== 1 || data.held !== 357 || data.training !== 3 ||
+      data.studentCount < data.held || data.tutorCount < data.training ||
+      !complete(data.students, data.studentCount, 'student_id') ||
+      !complete(data.tutors, data.tutorCount, 'employee_id') ||
+      data.tutors.some(t => !t.email || t.status !== 'アクティブ' || !t.job_type.includes('Tutor'))) {
+    throw new Error('名簿に欠落または重複があります');
+  }
+  return data;
+}
+
+function writeRosterRows_(sheet, rows, width) {
+  if (!rows.length) throw new Error('空の名簿は書き込めません');
+  const previous = sheet.getLastRow();
+  const extra = rows.length + 1 - sheet.getMaxRows();
+  if (extra > 0) sheet.insertRowsAfter(sheet.getMaxRows(), extra);
+  const values = rows.map(row => row.map(v => typeof v === 'string' && v.startsWith('=') ? "'" + v : v));
+  sheet.getRange(2, 1, values.length, width).setValues(values);
+  if (previous > rows.length + 1) sheet.getRange(rows.length + 2, 1, previous - rows.length - 1, width).clearContent();
+}
+
 function syncAllData() {
-  Logger.log('========== 全データ同期開始 ==========');
   const startTime = new Date();
-  
   try {
-    // 1. Discord送信先データを取得
-    const discordDestinations = fetchDiscordDestinations();
-    Logger.log(`✓ Discord送信先: ${Object.keys(discordDestinations).length}件取得`);
-    
-    // 2. お支払い状況を取得
-    const paymentStatuses = fetchPaymentStatuses();
-    Logger.log(`✓ お支払い状況: ${Object.keys(paymentStatuses).length}件取得`);
-    
-    // 3. リザルトスコアを取得（前月）
-    const resultScores = fetchResultScores();
-    Logger.log(`✓ リザルトスコア: ${Object.keys(resultScores).length}件取得`);
-    
-    // 4. 欠席回数を取得
-    const absenceCounts = fetchAbsenceCounts();
-    Logger.log(`✓ 欠席回数: ${Object.keys(absenceCounts).length}件取得`);
-    
-    // 5. レッスン開始日を取得（外部DB）
-    const lessonStartDates = fetchLessonStartDates();
-    Logger.log(`✓ レッスン開始日: ${Object.keys(lessonStartDates).length}件取得`);
-    
-    // 6. 休会期間を取得
-    const suspensionPeriods = fetchSuspensionPeriods();
-    Logger.log(`✓ 休会期間: ${Object.keys(suspensionPeriods).length}件取得`);
-    
-    // 7. 延長結果を取得
-    const extensionResults = fetchExtensionResults();
-    Logger.log(`✓ 延長結果: ${Object.keys(extensionResults).length}件取得`);
-    
-    // 8. 生徒データを同期（すべての追加情報を含む）
-    syncStudentsToSheet(discordDestinations, paymentStatuses, resultScores, absenceCounts, lessonStartDates, suspensionPeriods, extensionResults);
-    Logger.log('✓ 生徒データ同期完了');
-    
-    // 9. Tutorデータを同期
-    syncTutorsToSheet();
-    Logger.log('✓ Tutorデータ同期完了');
-    
-    // 10. レッスン進捗データを同期
     syncProgressToSheet();
     Logger.log('✓ レッスン進捗データ同期完了');
     
@@ -99,13 +82,11 @@ function syncAllData() {
 // ========== 生徒データ同期 ==========
 
 /**
- * Notionから生徒データを取得してスプレッドシートに保存
+ * 保留適用後の生徒データをスプレッドシートに保存
  */
-function syncStudentsToSheet(discordDestinations = {}, paymentStatuses = {}, resultScores = {}, absenceCounts = {}, lessonStartDates = {}, suspensionPeriods = {}, extensionResults = {}) {
+function syncStudentsToSheet(discordDestinations = {}, paymentStatuses = {}, resultScores = {}, absenceCounts = {}, lessonStartDates = {}, suspensionPeriods = {}, extensionResults = {}, students = readProtectedRoster_().students) {
   Logger.log('生徒データ同期開始...');
   
-  const students = fetchStudentsFromNotion();
-  Logger.log(`Notionから${students.length}件の生徒データを取得`);
   
   // すべての追加情報を統合
   students.forEach(student => {
@@ -176,10 +157,6 @@ function syncStudentsToSheet(discordDestinations = {}, paymentStatuses = {}, res
     Logger.log(`シート「${STUDENTS_SHEET_NAME}」を作成しました`);
   }
   
-  // ヘッダー以外を全削除
-  if (sheet.getLastRow() > 1) {
-    sheet.deleteRows(2, sheet.getLastRow() - 1);
-  }
   
   // ヘッダー行を設定（26列に拡張 - 延長結果を追加）
   sheet.getRange(1, 1, 1, 26).setValues([[
@@ -243,116 +220,20 @@ function syncStudentsToSheet(discordDestinations = {}, paymentStatuses = {}, res
       new Date()
     ]);
     
-    sheet.getRange(2, 1, rows.length, 26).setValues(rows);
+    writeRosterRows_(sheet, rows, 26);
   }
   
   Logger.log(`${students.length}件の生徒データを書き込み完了`);
 }
 
-/**
- * Notionから生徒データを取得
- */
-function fetchStudentsFromNotion() {
-  const url = `https://api.notion.com/v1/databases/${NOTION_STUDENT_DB_ID}/query`;
-  
-  const baseOptions = {
-    method: 'post',
-    headers: {
-      'Authorization': `Bearer ${NOTION_STUDENT_API_TOKEN}`,
-      'Notion-Version': '2022-06-28',
-      'Content-Type': 'application/json'
-    },
-    muteHttpExceptions: true
-  };
-  
-  let allResults = [];
-  let hasMore = true;
-  let startCursor = undefined;
-  let pageCount = 0;
-  
-  while (hasMore) {
-    pageCount++;
-    
-    // Add filter to only get students with non-empty 契約プラン
-    const payload = {
-      page_size: 100,
-      filter: {
-        property: '契約プラン',
-        select: {
-          is_not_empty: true
-        }
-      }
-    };
-    
-    // Add cursor for pagination
-    if (startCursor) {
-      payload.start_cursor = startCursor;
-    }
-    
-    const options = {
-      ...baseOptions,
-      payload: JSON.stringify(payload)
-    };
-    
-    try {
-      const response = UrlFetchApp.fetch(url, options);
-      const data = JSON.parse(response.getContentText());
-      
-      if (data.object === 'error') {
-        Logger.log(`Notion API エラー: ${data.message}`);
-        break;
-      }
-      
-      if (!Array.isArray(data.results) || typeof data.has_more !== 'boolean' || (data.has_more && !data.next_cursor)) {
-        throw new Error('Notion API returned an incomplete page response');
-      }
-
-      allResults = allResults.concat(data.results);
-      hasMore = data.has_more;
-      startCursor = data.next_cursor;
-      
-      if (hasMore && pageCount % 3 === 0) {
-        Utilities.sleep(1000);
-      }
-      
-    } catch (error) {
-      Logger.log(`Notion API エラー: ${error.message}`);
-      break;
-    }
-  }
-  
-  if (hasMore) {
-    throw new Error('Notionデータを全件取得できなかったため、既存キャッシュを保持して同期を中止しました。');
-  }
-
-  return allResults.map(page => {
-    const props = page.properties;
-    return {
-      notion_page_id: page.id,
-      student_id: getPropertyValue(props['学籍番号']),
-      name: getPropertyValue(props['名前']),
-      status: getPropertyValue(props['ステータス']),
-      contract_plan: getPropertyValue(props['契約プラン']),
-      character_name: getPropertyValue(props['キャラクター名']),
-      homeroom_tutor: getPropertyValue(props['担任Tutor']),
-      notion_url: page.url || `https://www.notion.so/${page.id.replace(/-/g, '')}`,
-      discord_url: '', // Will be filled from Discord destination spreadsheet
-      youtube_channel_id: getPropertyValue(props['YTチャンネルID']) || '', // YouTube ID追加
-      x_account_id: getPropertyValue(props['X ID（@は無し）']) || ''    // X ID追加
-    };
-  });
-}
-
 // ========== Tutorデータ同期 ==========
 
 /**
- * NotionからTutorデータを取得してスプレッドシートに保存
+ * 保留適用後のTutorデータをスプレッドシートに保存
  */
-function syncTutorsToSheet() {
+function syncTutorsToSheet(tutors = readProtectedRoster_().tutors) {
   Logger.log('Tutorデータ同期開始...');
   
-  const tutors = fetchTutorsFromNotion();
-  Logger.log(`Notionから${tutors.length}件のTutorデータを取得`);
   
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   let sheet = ss.getSheetByName(TUTORS_SHEET_NAME);
@@ -362,9 +243,6 @@ function syncTutorsToSheet() {
     Logger.log(`シート「${TUTORS_SHEET_NAME}」を作成しました`);
   }
   
-  if (sheet.getLastRow() > 1) {
-    sheet.deleteRows(2, sheet.getLastRow() - 1);
-  }
   
   sheet.getRange(1, 1, 1, 10).setValues([[
     'notion_page_id',
@@ -414,91 +292,10 @@ function syncTutorsToSheet() {
       new Date()
     ]);
     
-    sheet.getRange(2, 1, rows.length, 10).setValues(rows);
+    writeRosterRows_(sheet, rows, 10);
   }
   
   Logger.log(`${filteredTutors.length}件のTutorデータを書き込み完了`);
-}
-
-/**
- * NotionからTutorデータを取得
- */
-function fetchTutorsFromNotion() {
-  const url = `https://api.notion.com/v1/databases/${NOTION_TUTOR_DB_ID}/query`;
-  
-  const baseOptions = {
-    method: 'post',
-    headers: {
-      'Authorization': `Bearer ${NOTION_TUTOR_API_TOKEN}`,
-      'Notion-Version': '2022-06-28',
-      'Content-Type': 'application/json'
-    },
-    muteHttpExceptions: true
-  };
-  
-  let allResults = [];
-  let hasMore = true;
-  let startCursor = undefined;
-  let pageCount = 0;
-  
-  while (hasMore) {
-    pageCount++;
-    const payload = startCursor 
-      ? { start_cursor: startCursor, page_size: 100 } 
-      : { page_size: 100 };
-    
-    const options = {
-      ...baseOptions,
-      payload: JSON.stringify(payload)
-    };
-    
-    try {
-      const response = UrlFetchApp.fetch(url, options);
-      const data = JSON.parse(response.getContentText());
-      
-      if (data.object === 'error') {
-        Logger.log(`Notion API エラー: ${data.message}`);
-        break;
-      }
-      
-      if (!Array.isArray(data.results) || typeof data.has_more !== 'boolean' || (data.has_more && !data.next_cursor)) {
-        throw new Error('Notion API returned an incomplete page response');
-      }
-
-      allResults = allResults.concat(data.results);
-      hasMore = data.has_more;
-      startCursor = data.next_cursor;
-      
-      if (hasMore && pageCount % 3 === 0) {
-        Utilities.sleep(1000);
-      }
-      
-    } catch (error) {
-      Logger.log(`Notion API エラー: ${error.message}`);
-      break;
-    }
-  }
-  
-  if (hasMore) {
-    throw new Error('Notionデータを全件取得できなかったため、既存キャッシュを保持して同期を中止しました。');
-  }
-
-  return allResults.map(page => {
-    const props = page.properties;
-    const email = getPropertyValue(props['メールアドレス']);
-    
-    return {
-      notion_page_id: page.id,
-      employee_id: getPropertyValue(props['従業員ID']),
-      name: getPropertyValue(props['名前']),
-      tutor_name: getPropertyValue(props['Tutor名']),
-      email: email ? email.toLowerCase() : null, // Convert to lowercase
-      team: getPropertyValue(props['所属チーム']),
-      notion_name: getPropertyValue(props['Notion名']),
-      job_type: getPropertyValue(props['職種']),
-      status: getPropertyValue(props['ステータス'])
-    };
-  });
 }
 
 // ========== レッスン進捗データ同期 ==========
@@ -795,48 +592,6 @@ function fetchPaymentStatuses() {
 }
 
 // ========== ヘルパー関数 ==========
-
-/**
- * Notionプロパティから値を取得
- */
-function getPropertyValue(property) {
-  if (!property) return null;
-  
-  switch (property.type) {
-    case 'title':
-      return property.title?.map(part => part.plain_text ?? '').join('') || null;
-    case 'rich_text':
-      return property.rich_text?.map(part => part.plain_text ?? '').join('') || null;
-    case 'number':
-      return property.number;
-    case 'select':
-      return property.select ? property.select.name : null;
-    case 'multi_select':
-      return property.multi_select.map(s => s.name).join(', ');
-    case 'date':
-      return property.date ? property.date.start : null;
-    case 'checkbox':
-      return property.checkbox;
-    case 'url':
-      return property.url;
-    case 'email':
-      return property.email;
-    case 'phone_number':
-      return property.phone_number;
-    case 'people':
-      return property.people.map(p => p.name).join(', ');
-    case 'files':
-      return property.files.length > 0 ? property.files[0].name : null;
-    case 'relation':
-      return property.relation.length > 0 ? property.relation[0].id : null;
-    case 'formula':
-      return getPropertyValue({ type: property.formula.type, [property.formula.type]: property.formula[property.formula.type] });
-    case 'rollup':
-      return getPropertyValue({ type: property.rollup.type, [property.rollup.type]: property.rollup[property.rollup.type] });
-    default:
-      return null;
-  }
-}
 
 /**
  * メタ情報を記録
@@ -1217,32 +972,17 @@ function getSatisfactionYearMonth(timestamp) {
   };
 }
 
-function buildSatisfactionTutorEmployeeIdMap(cacheSpreadsheet) {
-  const studentSheet = cacheSpreadsheet.getSheetByName(STUDENTS_SHEET_NAME);
-  const tutorSheet = cacheSpreadsheet.getSheetByName(TUTORS_SHEET_NAME);
-  const tutorEmployeeIdByNotionName = {};
-  const tutorEmployeeIdByStudentId = {};
-
-  if (tutorSheet && tutorSheet.getLastRow() >= 2) {
-    const tutorRows = tutorSheet.getRange(2, 1, tutorSheet.getLastRow() - 1, 7).getValues();
-    tutorRows.forEach(row => {
-      const employeeId = row[1]; // B列: 従業員ID
-      const notionName = row[6]; // G列: Notion名
-      if (employeeId && notionName) tutorEmployeeIdByNotionName[notionName.toString().trim()] = employeeId;
-    });
-  }
-
-  if (studentSheet && studentSheet.getLastRow() >= 2) {
-    const studentRows = studentSheet.getRange(2, 1, studentSheet.getLastRow() - 1, 7).getValues();
-    studentRows.forEach(row => {
-      const studentId = normalizeSatisfactionStudentId(row[1]); // B列: 学籍番号
-      const tutorNotionName = row[6] ? row[6].toString().trim() : ''; // G列: 担任Tutor
-      const employeeId = tutorEmployeeIdByNotionName[tutorNotionName];
-      if (studentId && employeeId) tutorEmployeeIdByStudentId[studentId] = employeeId;
-    });
-  }
-
-  return tutorEmployeeIdByStudentId;
+function buildSatisfactionTutorEmployeeIdMap() {
+  const token = PropertiesService.getScriptProperties().getProperty('ROSTER_ASSIGNMENTS_TOKEN');
+  if (!/^[A-Za-z0-9_-]{43,128}$/.test(token || '')) throw new Error('認証設定を確認してください');
+  const response = UrlFetchApp.fetch('https://wannav-student-management.onrender.com/integrations/roster/v1/assignments', {
+    headers: { Authorization: 'Bearer ' + token }, followRedirects: false, muteHttpExceptions: true
+  });
+  if (response.getResponseCode() !== 200) throw new Error('DB取得失敗。既存データを保持します');
+  const data = JSON.parse(response.getContentText());
+  if (data.version !== 1 || !data.employees || !Object.keys(data.employees).length)
+    throw new Error('担当情報が不正です');
+  return data.employees;
 }
 
 /**
@@ -1317,7 +1057,8 @@ function syncSatisfactionData() {
       return;
     }
 
-    const tutorEmployeeIdByStudentId = buildSatisfactionTutorEmployeeIdMap(destSs);
+    const tutorEmployeeIdByStudentId = Object.keys(latestByStudentMonth).some(key => !existingTutorByStudentMonth[key])
+      ? buildSatisfactionTutorEmployeeIdMap() : {};
     const outputRows = Object.values(latestByStudentMonth)
       .sort((a, b) => a.timestampMs - b.timestampMs)
       .map(item => {
@@ -1326,7 +1067,6 @@ function syncSatisfactionData() {
         const tutorEmployeeId = existingTutorByStudentMonth[item.key]
           || tutorEmployeeIdByStudentId[item.studentId]
           || '';
-        if (!tutorEmployeeId) Logger.log(`⚠️ Tutor未特定: ${item.studentId} (${item.yearMonth.label})`);
 
         return [
           item.timestamp,

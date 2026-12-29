@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { query, getClient } from '../db/connection.js';
 import { fetchReviewTranscript } from './driveService.js';
 import { fetchReviewNotion } from './extensionReviewSources.js';
+import { readMigratedReview } from './migrationReview.js';
 import { gradeExtensionReview } from './extensionReviewAI.js';
-import { DEFAULT_REVIEW_SETTINGS, EXTENSION_REVIEW_POLICY_VERSION, parseReviewUrl, reviewError, validateReviewSettings,
+import { DEFAULT_REVIEW_SETTINGS, EXTENSION_REVIEW_POLICY_VERSION, parseReviewUrl, resolveReviewPage, reviewError, validateReviewSettings,
   DEFAULT_REVIEW_MAPPING, targetMatch, reviewFingerprint, estimateReviewCost, reviewMarkdown, validateReviewResult, resolveReviewSpeakers } from './extensionReviewRules.js';
 
-export function createExtensionReviewService({ db = query, connect = getClient, readNotion = fetchReviewNotion,
+export function createExtensionReviewService({ db = query, connect = getClient,
+  readNotion = process.env.EXTENSION_REVIEW_SOURCE === 'internal'
+    ? (page, mapping) => readMigratedReview(db, page, mapping) : fetchReviewNotion,
   readDoc = fetchReviewTranscript, grade = gradeExtensionReview,
   model = () => process.env.OPENAI_EXTENSION_REVIEW_MODEL || 'gpt-6-sol' } = {}) {
   async function settings(id) {
@@ -35,7 +38,7 @@ export function createExtensionReviewService({ db = query, connect = getClient, 
     if (input.force !== undefined && typeof input.force !== 'boolean') throw reviewError('再採点指定が不正です');
     if (!Number.isInteger(input.round) || input.round < 1 || input.round > 4 || typeof input.tutorId !== 'string' || input.tutorId.length > 100) throw reviewError('審査回数・実施Tutorを選択してください');
     if (input.force && input.regradeConfirmed !== true) throw reviewError('再採点には追加料金の確認が必要です');
-    const notionId = parseReviewUrl(input.notionUrl, 'notion'), documentId = parseReviewUrl(input.documentUrl, 'docs');
+    const notionId = await resolveReviewPage(db, input.notionUrl), documentId = parseReviewUrl(input.documentUrl, 'docs');
     const version = await settings();
     if (!version.id || !version.config.criteria.trim() || !version.config.scripts[input.round - 1]?.trim()) throw reviewError('採点基準と対象回数のスクリプトを管理者が登録してください', 409);
     validateReviewSettings(version.config);
@@ -45,7 +48,7 @@ export function createExtensionReviewService({ db = query, connect = getClient, 
     const sourceId = source.studentId === null || source.studentId === undefined ? '' : String(source.studentId).trim().toUpperCase();
     const students = (await db(`SELECT student_id, name FROM students WHERE
       LOWER(REPLACE(notion_page_id, '-', '')) = $1 OR UPPER(TRIM(student_id)) = $2`, [notionId.replaceAll('-', ''), sourceId])).rows;
-    if (students.length !== 1 || sourceId && sourceId !== students[0].student_id.trim().toUpperCase()) throw reviewError('Notionページと登録済み生徒の対応を確認してください');
+    if (students.length !== 1 || sourceId && sourceId !== students[0].student_id.trim().toUpperCase()) throw reviewError('取得した情報と登録済み生徒の対応を確認してください');
     const student = students[0];
     const document = await readDoc(documentId);
     if (!document.text?.trim()) throw reviewError('文字起こしが空です');

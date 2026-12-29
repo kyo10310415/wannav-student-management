@@ -25,6 +25,16 @@ function checkKeys(value, allowed, status = 400) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !allowed.includes(key))) throw reviewError('未定義の項目または不正な構造を検出しました', status);
 }
 
+export async function resolveReviewPage(db, input, internal = process.env.EXTENSION_REVIEW_SOURCE === 'internal') {
+  if (!internal) return parseReviewUrl(input, 'notion');
+  const id = String(input ?? '').trim().toUpperCase();
+  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(id) || id.length > 50) throw reviewError('学籍番号を入力してください');
+  const { rows } = await db('SELECT notion_page_id FROM students WHERE student_id = $1', [id]);
+  const page = rows.length === 1 && rows[0].notion_page_id?.replaceAll('-', '').toLowerCase();
+  if (!/^[a-f0-9]{32}$/.test(page)) throw reviewError('学籍番号と登録情報を確認してください');
+  return page.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
 export function parseReviewUrl(value, type) {
   if (typeof value !== 'string' || value.length > 2048) throw reviewError('URLの形式が不正です');
   let url;

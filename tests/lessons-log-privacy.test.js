@@ -19,6 +19,7 @@ async function fixture({ query = async () => ({ rows: [] }), calendar = async ()
   source = source.replace("import { Hono } from 'hono';", 'const Hono = deps.Hono;')
     .replace("import { query, getClient } from '../db/connection.js';", 'const { query, getClient } = deps;')
     .replace("import { fetchLessonsForMonth } from '../services/calendarService.js';", 'const fetchLessonsForMonth = deps.fetchLessonsForMonth;')
+    .replace("'../services/calendarHandover.js'", JSON.stringify(new URL('../src/services/calendarHandover.js', import.meta.url).href))
     .replace("import { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } from '../services/sheetsService.js';", 'const { fetchLessonsFromSheet, getLastSyncTime, fetchDeletedLessonIdsFromSheet } = deps;')
     .replace("'../services/bookingNotificationService.js'", JSON.stringify(new URL('../src/services/bookingNotificationService.js', import.meta.url).href));
   const key = 'lessonPrivacyFixture' + sequence++;

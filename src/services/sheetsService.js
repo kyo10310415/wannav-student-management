@@ -202,18 +202,26 @@ export async function fetchLessonsForTomorrow() {
     const jstNow = new Date(now.getTime() + jstOffset);
     
     const tomorrow = new Date(jstNow);
-    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
     
     // Format as YYYY/M/D for comparison (match spreadsheet format)
-    const tomorrowStr = `${tomorrow.getFullYear()}/${tomorrow.getMonth() + 1}/${tomorrow.getDate()}`;
+    const tomorrowStr = `${tomorrow.getUTCFullYear()}/${tomorrow.getUTCMonth() + 1}/${tomorrow.getUTCDate()}`;
     
     console.log('[Sheets] Fetching lessons for tomorrow');
     
     // Fetch all lessons from sheet
-    const allLessons = await fetchLessonsFromSheet(spreadsheetId, sheetName);
+    let allLessons = await fetchLessonsFromSheet(spreadsheetId, sheetName);
     
     // Get tutor information from database (get both homeroom_tutor and actual tutor_name)
     const { query } = await import('../db/connection.js');
+    let routes, selectReminders;
+    if (process.env.BOOKING_HANDOVER_BY_MONTH === 'true') {
+      const { loadHandoverCalendars } = await import('./calendarHandover.js');
+      const { loadOccurrences, reminderCandidates } = await import('./lessonOccurrences.js');
+      allLessons = (await loadOccurrences(getSheets(), spreadsheetId, allLessons, query)).lessons;
+      routes = await loadHandoverCalendars(query, null, null, process.env);
+      selectReminders = reminderCandidates;
+    }
     
     // Get student homeroom tutor (Notion name)
     const studentsResult = await query('SELECT student_id, homeroom_tutor FROM students WHERE homeroom_tutor IS NOT NULL');
@@ -270,7 +278,7 @@ export async function fetchLessonsForTomorrow() {
     console.log(`[Sheets] Lessons for tomorrow (with "レッスン/PROプラン/Proプラン" filter): ${tomorrowLessons.length}`);
     
     
-    return tomorrowLessons;
+    return routes ? selectReminders(tomorrowLessons, routes) : tomorrowLessons;
   } catch (error) {
     console.error('[Sheets] fetchLessonsForTomorrow failed');
     throw new Error('[Sheets] fetchLessonsForTomorrow failed');

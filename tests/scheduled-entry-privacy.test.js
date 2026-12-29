@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { inspect } from 'node:util';
 const marker = 'SYNTHETIC_SCHEDULE_PRIVATE';
-async function fixture({ fail = false, disabled = false, monthEnd = true } = {}) {
+async function fixture({ fail = false, disabled = false, monthEnd = true, paused = false } = {}) {
   const schedules = [], calls = [], logs = [];
   const provider = name => async (...args) => { calls.push({ name, args }); if (fail) throw Object.assign(new Error(marker), { code: marker, response: { data: marker } }); return { message: marker, rowCount: 2, privateData: marker }; };
   const names = ['sendAdditionalLessonNotices','syncAdditionalLessons','sendDailyReminders','sendDailyStatsReport','checkAndExecuteSchedules','checkStampRallyAchievements','sendLessonReportReminder','sendSurveyReminderNotifications','dailyRedListUpdate','monthlyRedListReset','weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyFunnelSnapshot','sendDailyReportReminder','minutesAutoGenerate','monthlyTutorSatisfactionExport','recoverPendingBroadcastJobs','snapshotActionPointTutors','snapshotMonthlyActionPoints','captureTutorMonthSnapshot','autoLessonReport'];
@@ -17,7 +17,7 @@ async function fixture({ fail = false, disabled = false, monthEnd = true } = {})
   const block = source.slice(source.indexOf('// Schedule students & tutors sync'), source.indexOf('const port =')) + source.slice(source.indexOf('// Render再起動'));
   const transformed = block.replace(/await import\('([^']+)'\)/g, (_, path) => `imports[${JSON.stringify(path)}]`);
   class FixtureDate extends Date { constructor(...args) { super(...(args.length ? args : [monthEnd ? '2026-10-31T12:00:00Z' : '2026-10-15T12:00:00Z'])); } }
-  runInNewContext(transformed, { ...deps, imports, Date: FixtureDate, process: { env: disabled ? { DISCORD_REMINDERS_ENABLED: 'false', DISCORD_STATS_REPORT_ENABLED: 'false', LESSON_REPORT_REMINDER_ENABLED: 'false' } : {} }, console: Object.fromEntries(['log','error'].map(level => [level, (...args) => logs.push(inspect(args))])), cron: { schedule: (expression, callback, options) => schedules.push({ expression, callback, options }) } });
+  runInNewContext(transformed, { ...deps, imports, Date: FixtureDate, process: { env: disabled ? { DISCORD_REMINDERS_ENABLED: 'false', DISCORD_STATS_REPORT_ENABLED: 'false', LESSON_REPORT_REMINDER_ENABLED: 'false' } : { BOOKING_DELIVERY_PAUSED:String(paused) } }, console: Object.fromEntries(['log','error'].map(level => [level, (...args) => logs.push(inspect(args))])), cron: { schedule: (expression, callback, options) => schedules.push({ expression, callback, options }) } });
   await new Promise(resolve => setImmediate(resolve));
   return { schedules, calls, logs };
 }
@@ -42,6 +42,16 @@ test('successful scheduled jobs retain calls and Tokyo schedule configuration wi
   for (const name of ['weeklyTutorSnapshot','monthlyTutorSnapshot','monthlyTutorSatisfactionExport','captureTutorMonthSnapshot','minutesAutoGenerate','vqDiagnosisChecker','recoverPendingBroadcastJobs']) assert.equal(f.calls.some(call => call.name === name), true, name);
   assert.equal(f.calls.filter(call => call.name === 'internalFetch').length, 3);
   assert.equal(f.calls.filter(call => call.name === 'query').length, 1);
+});
+test('migration pauses only booking and daily reminders', async () => {
+  const f = await fixture({paused:true});
+  for (const job of f.schedules) await job.callback();
+  assert.equal(f.schedules.some(j=>j.expression==='0 17 6,11,15,25,28-30 * *'),false);
+  assert.equal(f.schedules.some(j=>j.expression==='0 17 15 * *'),true);
+  for (const name of ['sendDailyReminders','sendMonthlyBookingNotifications'])
+    assert.equal(f.calls.some(c=>c.name===name),false);
+  for (const name of ['sendAdditionalLessonNotices','sendLessonReportReminder'])
+    assert.equal(f.calls.some(c=>c.name===name),true);
 });
 test('disabled reminder settings retain registration behavior', async () => {
   const f = await fixture({ disabled: true });

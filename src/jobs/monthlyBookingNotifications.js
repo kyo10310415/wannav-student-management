@@ -95,6 +95,7 @@ export async function sendMonthlyBookingNotifications({
   if (!period) return;
 
   const recipients = await getBookingNotificationStudents(db, period.day === 20 ? null : period.targetMonth, {
+    targetMonth: period.targetMonth,
     excludeHandovers: period.day === 20 || period.day === 25
   });
   const summary = { eligible: recipients.length, sent: 0, skippedLink: 0, skippedChannel: 0, alreadyClaimed: 0, unconfirmed: 0 };
