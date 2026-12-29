@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { lessonMonth } from './reviewedHandover.js';
 import { notificationHolds } from './bookingNotificationService.js';
+import { readStudentHolds } from './rosterHolds.js';
+import { readCutover } from './rosterCutover.js';
 
 export function lessonDay(value) {
   const month = lessonMonth(value);
@@ -121,7 +123,19 @@ export async function loadOccurrences(sheets, spreadsheetId, lessons, query) {
     'SELECT calendar_event_id FROM lessons WHERE calendar_event_id = ANY($1::text[])',
     [lessons.map(x => x.calendar_event_id)]
   )).rows.map(x => x.calendar_event_id));
-  return { ...reconcileOccurrences(lessons,cancellations,corrections,tutors,existing), cancellations };
+  const result = reconcileOccurrences(lessons,cancellations,corrections,tutors,existing);
+  // Sheet-based reminders can resolve a Discord address without loading the student from SQL.
+  if (process.env.ROSTER_CUTOVER_FILE || process.env.ROSTER_CUTOVER_SHA256) {
+    const baseline = readStudentHolds(await readFile(process.env.ROSTER_STUDENT_HOLDS_CSV, 'utf8'));
+    const decisions = await readCutover(process.env, baseline);
+    result.lessons = excludeArchivedLessons(result.lessons, decisions);
+  }
+  return { ...result, cancellations };
+}
+
+export function excludeArchivedLessons(lessons, decisions) {
+  const archived = new Set(decisions.rows.filter(r => r.action === 'archive').map(r => r.id));
+  return lessons.filter(row => !archived.has(String(row.student_id ?? '').trim().toUpperCase()));
 }
 
 export function reminderCandidates(lessons, routes, holds = notificationHolds()) {

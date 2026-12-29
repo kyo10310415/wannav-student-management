@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadOccurrences, reconcileOccurrences, reminderCandidates } from '../src/services/lessonOccurrences.js';
+import { excludeArchivedLessons, loadOccurrences, reconcileOccurrences, reminderCandidates } from '../src/services/lessonOccurrences.js';
+
+test('sheet-only reminders exclude archived numbers, including reminder-only bookings', () => {
+  const decisions = {rows:[{id:'OLD',action:'archive',primary:'NEW'}, {id:'NEW',action:'link'}]};
+  const lessons = [{student_id:' old ',reminderTutor:'T'}, {student_id:'NEW'}];
+  const routes = {calendarFor:()=>undefined};
+  assert.equal(reminderCandidates(lessons,routes,new Set()).length,2);
+  assert.deepEqual(reminderCandidates(excludeArchivedLessons(lessons,decisions),routes,new Set()),[lessons[1]]);
+});
 import { monthlyCalendars } from '../src/services/calendarHandover.js';
 import { resolveReviewPage } from '../src/services/extensionReviewRules.js';
 
