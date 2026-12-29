@@ -26,7 +26,7 @@ export function buildEmailReminderBatch(lessons, students, targetDate) {
 }
 
 export function createEmailReminderRoutes({ db = query, lessons = fetchLessonsForTomorrow,
-  enabled = () => process.env.EMAIL_REMINDERS_ENABLED === 'true',
+  enabled = () => process.env.EMAIL_REMINDERS_ENABLED === 'true' && process.env.BOOKING_DELIVERY_PAUSED !== 'true',
   key = () => process.env.GAS_EMAIL_REMINDER_API_KEY || '', now = () => new Date() } = {}) {
   const app = new Hono();
   app.get('/batch', async c => {

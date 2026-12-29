@@ -8,7 +8,12 @@ let pool;
 export function getPool() {
   if (!pool) {
     try {
-      pool = new Pool(getDatabaseConfig(process.env.DATABASE_URL, process.env, true));
+      const config = getDatabaseConfig(process.env.DATABASE_URL, process.env, true);
+      if (process.env.ROSTER_RELEASE_SHA256) {
+        config.verify = (client, done) => client.query('SET search_path=wannav_active,public')
+          .then(() => done(), done);
+      }
+      pool = new Pool(config);
     } catch (error) {
       throw privateDatabaseError(error, 'Database connection could not be initialized');
     }

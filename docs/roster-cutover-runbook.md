@@ -32,6 +32,14 @@ node scripts/prepare-roster-schema.js /private/roster-70.sql でSQLだけを生�
 
 ## 2. 認証
 
+### 本番アプリ専用の切替
+
+隔離試験の行制限SQLは本番に適用しない。BOOKING_DELIVERY_PAUSED=true を先に反映し、対象生徒への案内・リマインド、Tutor未予約者一覧、前日Discordとメール配信を停止する。毎月15日の確認、追加レッスン入金案内は既存の設定を維持する。
+
+承認ファイル一式は学生番号・研修中社員番号の必要列、承認JSON、予約JSON、引継ぎ7件、保留2名を含むJSONをgzip圧縮してBase64でROSTER_PART_0から順に分割保存する。圧縮前のROSTER_RELEASE_SHA256およびROSTER_CUTOVER_SHA256を照合する。初回のみROSTER_INSTALL=approved-70と下記の切替フラグを指定する。起動時に69を確認し、70・引継ぎ・名簿・初回同期を同一トランザクションで反映する。元の変更対象列はpublic.roster_before_70に退避する。反映済みの場合は初回処理を再実行しない。
+
+WannaVの接続だけがwannav_active,publicの順で参照する。元テーブルの列変更時は対応するビューの再作成を検証する。復旧時は同期・通知を止め、元のアプリと接続先に戻し、退避内容と変更後のデータを照合する。別途承認があるまで配信停止を維持する。
+
 顧客管理は WANNAV_CUSTOMER_READ と WANNAV_REVIEW_READ、社内資料は WANNAV_TUTOR_READ を使う。用途ごとに独立したランダム値を用意し、受信側は各接頭辞に _SHA256 と _UNTIL（期限をUTCで指定）、WannaV側は _TOKEN を設定する。ROSTER_DOCS_ORIGIN と ROSTER_CUSTOMER_ORIGIN はHTTPSオリジンのみ。恒常運用でも失効期限を設け、期限前の更新担当と更新日を記録する。
 
 WannaVのカレンダー用は ROSTER_CALENDAR、担当一覧用は ROSTER_ASSIGNMENTS を使う。WannaV側には _SHA256 と _UNTIL を、各GASのスクリプトプロパティには _TOKEN を設定する。生の値はシート、コード、ログに残さない。更新中は該当トリガーを停止し、旧キー拒否・新キー成功を確認後に再開する。設定不足や期限切れの404、認証不一致の401、取得失敗の503では既存データを保持する。

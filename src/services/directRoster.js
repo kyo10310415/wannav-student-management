@@ -56,8 +56,8 @@ export function mergeFields(row, { fields: extra, progress, suspensions }, stats
   return Object.fromEntries(['student_id', ...fields].map(key => [key, next[key]]));
 }
 
-export async function applyDirectRoster(db, sources, aux, statsReader = calculateStudentLessonStats) {
-  await db('BEGIN');
+export async function applyDirectRoster(db, sources, aux, statsReader = calculateStudentLessonStats, inTransaction = false) {
+  if (!inTransaction) await db('BEGIN');
   try {
     const lock = await db("SELECT pg_try_advisory_xact_lock(hashtext('direct-roster')) AS acquired");
     if (!lock.rows[0].acquired) throw Error('Sync already running');
@@ -99,24 +99,29 @@ export async function applyDirectRoster(db, sources, aux, statsReader = calculat
       SELECT * FROM jsonb_populate_recordset(NULL::roster_extension_results,$1::jsonb)
       ON CONFLICT(student_id) DO UPDATE SET result=excluded.result
       WHERE r.result IS DISTINCT FROM excluded.result`, [JSON.stringify(results)]);
-    await db('COMMIT');
+    if (!inTransaction) await db('COMMIT');
     return { ...plan.summary, eligible: patches.length, changed: changed.rows.length,
       calendars: calendar.emails.length, scoresAvailable: aux.scoresAvailable };
   } catch (error) {
-    await db('ROLLBACK');
+    if (!inTransaction) await db('ROLLBACK');
     throw error;
   }
 }
 
-export async function syncDirectRoster(env = process.env) {
+export async function directInputs(env) {
   if (env.ROSTER_DIRECT_SYNC !== 'true') throw Error('Direct sync disabled');
   const [sources, aux, progress, suspensions, extensions] = await Promise.all([
     loadRosterSources(env), readDirectFields(getSheets()),
     fetchProgressFromCache(env.GOOGLE_CACHE_SHEET_ID || env.GOOGLE_SHEET_ID),
     env.ROSTER_CUTOVER_FILE ? fetchSuspensionData() : fetchSuspensionMonthsMap(), directExtensions(getSheets())
   ]);
+  return {sources, aux:{ ...aux, progress, suspensions, history:suspensions, extensions }};
+}
+
+export async function syncDirectRoster(env = process.env) {
+  const {sources, aux} = await directInputs(env);
   const client = await getClient();
   try {
-    return await applyDirectRoster(client.query.bind(client), sources, { ...aux, progress, suspensions, history:suspensions, extensions });
+    return await applyDirectRoster(client.query.bind(client), sources, aux);
   } finally { client.release(); }
 }
