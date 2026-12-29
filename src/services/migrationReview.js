@@ -24,7 +24,7 @@ export async function readMigratedReview(db, pageId, mapping, env = process.env)
   const holds = remainingHolds(await readCutover(env,baseline),baseline);
   const origin = env.ROSTER_CUSTOMER_ORIGIN;
   if (env.ROSTER_DIRECT_SYNC === 'true') {
-    const { rows: students } = await db(`SELECT s.student_id, s.name, s.notion_page_id, l.customer_id
+    const { rows: students } = await db(`SELECT s.student_id, s.name, COALESCE(s.notion_page_id,l.customer_id::text) AS notion_page_id, l.customer_id
       FROM students s LEFT JOIN roster_student_links l
       ON l.student_id=s.student_id AND l.review_reason IS NULL`);
     return createMigrationReviewReader({students,origin,token:env.WANNAV_REVIEW_READ_TOKEN,holds})(pageId,mapping);

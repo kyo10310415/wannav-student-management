@@ -1,4 +1,5 @@
-import { getClient } from '../db/connection.js';
+import { getClient, query } from '../db/connection.js';
+import { enabled, snapshot, reconcile, revision } from './rosterApprovalService.js';
 import { loadRosterSources } from '../integrations/rosterExport.js';
 import { prepareStudents } from './internalRoster.js';
 import { calendarRoster, protectedStudents } from './rosterComparison.js';
@@ -74,6 +75,11 @@ export async function applyDirectRoster(db, sources, aux, statsReader = calculat
         email=excluded.email, team=excluded.team, notion_name=excluded.notion_name,
         job_type=excluded.job_type, status=excluded.status
       WHERE t IS DISTINCT FROM excluded`, [JSON.stringify(sources.staff)]);
+    let reviewed;
+    if (sources.approvalRevision !== undefined) {
+      reviewed = await snapshot(db,sources.customers,true);
+      await reconcile(db,reviewed,aux.history,sources.approvalRevision);
+    }
     const { rows } = await db(`SELECT student_id, name, status, contract_plan, character_name, homeroom_tutor,
       youtube_channel_id, x_account_id, notion_page_id, lesson_start_date, ${fields.join(', ')},
       left(lesson_start_date::text,10) AS start_month FROM students FOR UPDATE`);
@@ -81,12 +87,22 @@ export async function applyDirectRoster(db, sources, aux, statsReader = calculat
     checkStagedRoster(rows,sources.decisions);
     if (sources.decisions && links.some(l=>l.review_reason==='baseline' && !sources.holds.has(l.student_id)))
       throw Error('Unmigrated baseline links');
-    const plan = planRoster(rows, sources, links);
+    const plan = reviewed ? {updates:rows,records:[],summary:{matched:reviewed.matched}} : planRoster(rows, sources, links);
+    if (reviewed) {
+      const held = new Set(reviewed.changes.filter(c=>c.kind==='held').map(c=>c.student_id));
+      plan.updates = rows.filter(row=>!held.has(row.student_id));
+    }
     const stats = await statsReader(db);
-    const suspensions = sources.decisions ? reviewedSuspensions(rows,aux.history,sources.decisions) : aux.suspensions;
+    let decisions = sources.decisions;
+    if (reviewed && decisions) {
+      const dates = await db(`SELECT DISTINCT student_id AS id FROM public.roster_changes
+        WHERE state IN ('automatic','approved') AND proposal->'diff' ? 'start_month'`);
+      decisions = {rows:[...decisions.rows,...dates.rows.map(({id})=>({id,afterStartOnly:true}))]};
+    }
+    const suspensions = decisions ? reviewedSuspensions(rows,aux.history,decisions) : aux.suspensions;
     const inputs = { ...aux, suspensions: Object.keys(suspensions).length ? suspensions : null };
     const patches = plan.updates.map(s => mergeFields(s, inputs, stats[s.student_id]));
-    await db(`INSERT INTO roster_student_links
+    if (!reviewed) await db(`INSERT INTO roster_student_links
       SELECT * FROM jsonb_populate_recordset(NULL::roster_student_links,$1::jsonb)
       ON CONFLICT(student_id) DO UPDATE SET review_reason=excluded.review_reason
       WHERE roster_student_links.review_reason IS NULL`, [JSON.stringify(plan.records)]);
@@ -123,7 +139,9 @@ export async function directInputs(env) {
 }
 
 export async function syncDirectRoster(env = process.env) {
+  const approvalRevision = enabled() ? await revision(query) : undefined;
   const {sources, aux} = await directInputs(env);
+  sources.approvalRevision = approvalRevision;
   const client = await getClient();
   try {
     return await applyDirectRoster(client.query.bind(client), sources, aux);

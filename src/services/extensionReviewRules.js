@@ -33,7 +33,10 @@ export async function resolveReviewPage(db, input, internal = usesInternalReview
   if (!internal) return parseReviewUrl(input, 'notion');
   const id = String(input ?? '').trim().toUpperCase();
   if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(id) || id.length > 50) throw reviewError('学籍番号を入力してください');
-  const { rows } = await db('SELECT notion_page_id FROM students WHERE student_id = $1', [id]);
+  const { rows } = await db(process.env.ROSTER_DIRECT_SYNC === 'true'
+    ? `SELECT COALESCE(s.notion_page_id,l.customer_id::text) AS notion_page_id
+       FROM students s LEFT JOIN roster_student_links l USING(student_id) WHERE s.student_id=$1`
+    : 'SELECT notion_page_id FROM students WHERE student_id = $1', [id]);
   const page = rows.length === 1 && rows[0].notion_page_id?.replaceAll('-', '').toLowerCase();
   if (!/^[a-f0-9]{32}$/.test(page)) throw reviewError('学籍番号と登録情報を確認してください');
   return page.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');

@@ -7,7 +7,7 @@ function handleNavigationClick(event) {
   const page = button.dataset.navPage;
   const common = ['today', 'reservations', 'helpers', 'students', 'red-list', 'extensions', 'suspensions', 'broadcast', 'tutors', 'daily-reports', 'schedules'];
   const managers = ['handover', 'funnel', 'vq-diagnosis', 'lesson-reports', 'additional-lessons', 'minutes', 'lesson-contents'];
-  const admins = ['users', 'database', 'tutor-red-list'];
+  const admins = ['users', 'database', 'tutor-red-list', 'roster-approvals'];
   if (!common.includes(page) && !(managers.includes(page) && ['admin', 'leader'].includes(role)) && !(admins.includes(page) && role === 'admin')) return;
   if (page === 'minutes') { minutesCurrentStudentId = null; minutesCurrentStudentName = null; }
   return changePage(page);

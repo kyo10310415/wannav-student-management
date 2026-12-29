@@ -25,6 +25,15 @@ function fixture(role = 'crew') {
   return { app, state, dispatch };
 }
 const authorized = { Authorization: `Bearer ${token}` };
+test('roster approval and history are admin only',async()=>{
+  for (const role of ['admin','leader','crew','tutor']) {
+    const {app}=fixture(role);
+    for (const path of ['','/sync','/1/approve','/1/reject']) {
+      const response=await app.request('/api/roster-approvals'+path,path?json({}):{headers:authorized});
+      assert.equal(response.status,role==='admin'?200:403,role+path);
+    }
+  }
+});
 const json = (body, headers = authorized) => ({ method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 test('invalid crew helper delete SERIAL IDs stop before ownership SQL', async () => {

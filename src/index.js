@@ -40,6 +40,7 @@ import settingsRoutes from './routes/settings.js';
 import lessonCompletionRoutes from './routes/lessonCompletion.js';
 import lessonReportReminderRoutes from './routes/lessonReportReminder.js';
 import vqDiagnosisRoutes from './routes/vq-diagnosis.js';
+import rosterApprovals, { initializeApprovals } from './routes/rosterApprovals.js';
 import additionalLessons from './routes/additionalLessons.js';
 import { sendAdditionalLessonNotices } from './jobs/additionalLessonNotices.js';
 import { syncAdditionalLessons } from './services/additionalLessons.js';
@@ -154,6 +155,7 @@ app.route('/api/lesson-completion', lessonCompletionRoutes);
 app.route('/api/lesson-report-reminder', lessonReportReminderRoutes);
 app.route('/api/vq-diagnosis', vqDiagnosisRoutes);
 app.route('/api/lesson-reports', lessonReportRoutes);
+app.route('/api/roster-approvals', rosterApprovals);
 app.route('/api/additional-lessons', additionalLessons);
 app.route('/api/red-list', redListRoutes);
 app.route('/api/handover', handoverRoutes);
@@ -185,6 +187,7 @@ app.get('/', (c) => {
         <script src="/app.js?v=${Date.now()}"></script>
         <script src="/user-activity.js?v=${Date.now()}"></script>
         <script src="/extension-review.js?v=${Date.now()}"></script>
+        <script src="/roster-approvals.js?v=${Date.now()}"></script>
         <script src="/additional-lessons.js?v=${Date.now()}"></script>
         <script src="/navigation-events.js?v=${Date.now()}"></script>
         <script src="/today-events.js?v=${Date.now()}"></script>
@@ -620,6 +623,8 @@ serve({
   fetch: app.fetch,
   port: Number(port),
 });
+
+initializeApprovals().catch(()=>console.error('[Roster approval] initialization failed'));
 
 // Render再起動や一時的なプロセス競合で取り残された直近の pending 送信を回収する。
 // 30秒以上経過したものは中断扱いになり、利用者が対象を確認してから再開する。
