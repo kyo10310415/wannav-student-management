@@ -231,6 +231,9 @@ function renderHeader() {
   
   // Build user management button (admin only)
   const userManagementButton = currentUser && currentUser.role === 'admin' ? `
+    <button id="nav-roster-approvals" data-nav-page="roster-approvals" class="px-4 py-2 rounded-lg font-semibold transition ${currentPage === 'roster-approvals' ? 'bg-white text-orange-600' : 'bg-orange-600 text-white hover:bg-orange-700'}">
+      <i class="fas fa-clipboard-check mr-2"></i>変更承認
+    </button>
     <button id="nav-users" data-nav-page="users" class="px-4 py-2 rounded-lg font-semibold transition ${currentPage === 'users' ? 'bg-white text-orange-600' : 'bg-orange-600 text-white hover:bg-orange-700'}">
       <i class="fas fa-users-cog mr-2"></i>ユーザー管理
     </button>
@@ -1020,6 +1023,8 @@ async function renderApp() {
     await renderHelpersPage();
   } else if (currentPage === 'schedules') {
     await renderSchedulesPage();
+  } else if (currentPage === 'roster-approvals' && currentUser?.role === 'admin') {
+    await renderRosterApprovals();
   } else if (currentPage === 'users') {
     await renderUsersPage();
   } else if (currentPage === 'extensions') {

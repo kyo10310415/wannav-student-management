@@ -99,6 +99,7 @@ export function reviewedSuspensions(rows, history, decisions) {
     let months=n;
     if (reviewed.has(id)) {
       const start=starts.get(id);
+      if (starts.has(id) && !start) continue;
       const match=/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(date);
       if (!start || !match || +match[2]<1 || +match[2]>12 || +match[3]<1 ||
           +match[3]>new Date(Date.UTC(+match[1],+match[2],0)).getUTCDate())
