@@ -1,7 +1,7 @@
 import { query } from '../db/connection.js';
 import { fetchSatisfactionFromCache } from './cacheService.js';
 import { fetchStudentBroadcastInfo, getSheets } from './sheetsService.js';
-import { ACTION_RULES, actionMonth, actionPeriods, summarizeActionPoints } from './actionPointRules.js';
+import { ACTION_RULES, actionMonth, actionPeriods, summarizeActionPoints, videoAssessment } from './actionPointRules.js';
 import { readLearningActivity, readActionConversation, evaluateActionConversation, readSocialActivity } from './actionPointSources.js';
 import { ensureActionPointSchema } from './actionPointSchema.js';
 import { ensureAutoLessonReportSchema } from './autoLessonReportSchema.js';
@@ -52,7 +52,7 @@ export function createActionPointService(deps = {}) {
     if (yearMonth && yearMonth !== p.month) throw new Error('Only the current month can be recalculated');
     await ensureSchema();
     await ensureLessonReportSchema();
-    const students = (await db("SELECT student_id, homeroom_tutor, lesson_start_date, x_account_id, youtube_channel_id FROM students WHERE status = 'アクティブ' AND ($1::text IS NULL OR student_id=$1) ORDER BY student_id", [onlyStudent])).rows;
+    const students = (await db("SELECT student_id, homeroom_tutor, lesson_start_date, x_account_id, youtube_channel_id, contract_plan FROM students WHERE status = 'アクティブ' AND ($1::text IS NULL OR student_id=$1) ORDER BY student_id", [onlyStudent])).rows;
     const progress = stage => deps.onProgress?.({ total: students.length, processed: updated + errors, stage });
     let updated = 0, errors = 0;
     progress('基礎データ取得');
@@ -123,10 +123,8 @@ export function createActionPointService(deps = {}) {
           const before = String(snapshot.tutor_name || '').trim(), current = String(student.homeroom_tutor || '').trim();
           set('handover', !!before && !!current && before !== current, !before ? '前月末は担当未設定（初回割り振り対象外）' : '前月末と現在の担当を比較', !current ? 'exempt' : 'evaluated');
         } else set('handover', false, '前月末の担当Tutor履歴なし（過去の担当は推測しません）', 'unknown');
-        if (views && viewMap.has(id)) {
-          const at = viewMap.get(id).last_watched_at;
-          set('video', !at || new Date(at) < p.fourteen, at ? `最終視聴 ${new Date(at).toISOString()}` : 'アカウントあり・視聴履歴なし', student.lesson_start_date && new Date(student.lesson_start_date) > p.fourteen ? 'exempt' : 'evaluated');
-        }
+        const video = videoAssessment(student, viewMap.get(id), p.fourteen);
+        if (video) Object.assign(items.find(item => item.key === 'video'), video);
         const submitted = Number(report.mission_submitted ?? 0);
         const unsubmitted = Number(report.mission_unsubmitted ?? 0);
         const missionCount = submitted + unsubmitted;

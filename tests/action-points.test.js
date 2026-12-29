@@ -47,6 +47,21 @@ function fixture(overrides = {}) {
   };
   return { service: createActionPointService(deps), writes, sqlCalls, setOld: value => { old = value; } };
 }
+test('在籍プランは視聴記録の有無を問わず対象外、他プランは履歴なしと未取得を区別', async () => {
+  const students = ['在籍プラン','在籍プラン','スタンダードプラン','エントリープラン'].map((contract_plan,i) =>
+    ({ ...student, contract_plan, student_id:'S'+i }));
+  const f = fixture({ students, deps:{ learning:async()=>[
+    {student_id:'S0',last_watched_at:null},{student_id:'S2',last_watched_at:null}
+  ] } });
+  assert.deepEqual(await f.service.updateAll(null,now), { updated:4,errors:0 });
+  const results=f.writes.map(write=>write.params[9]);
+  assert.deepEqual(results.map(r=>{
+    const v=r.items.find(i=>i.key==='video');
+    return [v.status,v.point];
+  }),[['exempt',null],['exempt',null],['evaluated',1],['unknown',null]]);
+  assert.equal(results[2].evaluated,results[3].evaluated+1);
+});
+
 test('latest satisfaction, unit points, monthly execution / 2, tutor change and missing sources', async () => {
   const f = fixture(); assert.deepEqual(await f.service.updateAll(null, now), { updated: 1, errors: 0 });
   const result = f.writes[0].params[9]; const get = key => result.items.find(i => i.key === key);

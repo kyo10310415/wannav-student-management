@@ -17,6 +17,16 @@ export const ACTION_RULES = [
   ['handover', '担当Tutor変更', '前月末と現在の担当Tutorが異なる（未設定からの初回割り振りは除外）']
 ].map(([key, label, criterion]) => ({ key, label, criterion }));
 
+export function videoAssessment(student, activity, fourteen) {
+  if (student.contract_plan?.trim() === '在籍プラン')
+    return { status: 'exempt', point: null, reason: '在籍プランのため動画教材の評価対象外' };
+  if (!activity) return null;
+  const at = activity.last_watched_at && new Date(activity.last_watched_at);
+  const exempt = student.lesson_start_date && new Date(student.lesson_start_date) > fourteen;
+  return { status: exempt ? 'exempt' : 'evaluated', point: exempt ? null : Number(!at || at < fourteen),
+    reason: at ? `最終視聴 ${at.toISOString()}` : 'アカウントあり・視聴履歴なし' };
+}
+
 export function summarizeActionPoints(items) {
   const evaluated = items.filter(item => item.status === 'evaluated');
   const total = evaluated.reduce((n, item) => n + (item.point === 1 ? 1 : 0), 0);
