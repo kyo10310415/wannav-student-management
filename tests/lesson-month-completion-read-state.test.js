@@ -56,5 +56,21 @@ test('actual month navigation feeds real reservation row renderer with the new s
  Object.assign(f.c,{getFilteredStudents:()=>[student],escapeHtml:s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'),getLessonCountColor:()=>'',getLessonCountBadgeColor:()=>'',getTutorDisplayName:()=>'-',renderStudentTextTypeBadge:()=>'-',getLessonProgressClass:()=>'',getLessonProgressDisplay:()=> 'L1',formatYouTubeUrl:()=>'',formatXUrl:()=>'',getPreviousMonth:()=> '2026-10'});
  vm.runInContext(['studentDisplayText','studentDisplayAttribute','studentDisplayLink','renderStudentRows'].map(extract).join('\n'),f.c);
  f.c.renderApp=()=>{f.elements.content.innerHTML=f.c.renderStudentRows()};
- const p=f.c.changeMonth(1);f.calls[0].resolve(stats(2));await tick();f.calls[1].resolve(success([{student_id:'fixture',lesson_date:'2026-11-29T09:00:00.000Z'}]));await p;assert.match(f.elements.content.innerHTML,/2回/);assert.match(f.elements.content.innerHTML,/11\/29/);assert.match(f.elements.content.innerHTML,/lesson-completion-loading/);
+ f.c.currentMonth=new Date(2026,11,1);
+ const p=f.c.changeMonth(1);
+ f.calls[0].resolve(stats(2));await tick();
+ f.calls[1].resolve(success([
+   {student_id:'fixture',lesson_date:'2027-01-06T00:00:00.000Z',lesson_time:'18:30'},
+   {student_id:'fixture',lesson_date:'2027-01-21T09:05:00.000Z',lesson_time:null}
+ ]));
+ await p;
+ assert.match(f.elements.content.innerHTML,/2回/);
+ assert.match(f.elements.content.innerHTML,/1\/6 18:30, 1\/21 9:05/);
+ assert.match(f.elements.content.innerHTML,/lesson-completion-loading/);
+ const back=f.c.changeMonth(-1);
+ f.calls[2].resolve(stats(1));await tick();
+ f.calls[3].resolve(success([{student_id:'fixture',lesson_date:'2026-12-29T00:00:00.000Z',lesson_time:'9:00'}]));
+ await back;
+ assert.match(f.elements.content.innerHTML,/12\/29 9:00/);
+ assert.doesNotMatch(f.elements.content.innerHTML,/1\/6 18:30/);
 });

@@ -14,9 +14,9 @@ function fixture(){
  const click=(node,nested=false)=>c.handleStudentViewClick({target:nested?{closest:()=>node}:node});
  return {c,calls,listeners,elements,root,button,input,click};
 }
-test('twenty student search/month/status/plan attributes migrate while unrelated write actions remain',()=>{
+test('student search/month/status/plan attributes migrate while unrelated write actions remain',()=>{
  for(const old of ['onclick="changeMonth(','onclick="switchTab(','onclick="switchActiveSubTab(','oninput="studentSearchQuery=','onclick="studentSearchQuery='])assert.equal(appSource.includes(old),false);
- assert.equal((appSource.match(/data-student-view-action=/g)||[]).length,18);
+ assert.equal((appSource.match(/data-student-view-action=/g)||[]).length,19);
  assert.equal((appSource.match(/data-student-search-view=/g)||[]).length,4);
  assert.equal((appSource.match(/value="\$\{escapeHtml\(studentSearchQuery\)\.replace\(/g)||[]).length,2);
  for(const old of ['onclick="resetTestRouletteResults()"','onclick="sendReminders()"','onclick="refreshData()"'])assert.ok(appSource.includes(old));
@@ -25,11 +25,11 @@ test('fixed actions preserve exact status/plan choices and use fixed month delta
  const f=fixture();assert.deepEqual(f.listeners.map(l=>l.type),['click','input']);
  await f.click(f.button('previous-month'),true);await f.click(f.button('next-month'));
  for(const studentStatus of ['active','preparing','suspended','graduated','cancelled'])await f.click(f.button('status-tab',{studentStatus}));
- for(const studentPlan of ['lesson','pro','permanent','enrolled'])await f.click(f.button('active-tab',{studentPlan}));
+ for(const studentPlan of ['lesson','pro','permanent','enrolled','entry'])await f.click(f.button('active-tab',{studentPlan}));
  f.c.currentPage='students';await f.click(f.button('previous-month'));await f.click(f.button('next-month'));
- assert.deepEqual(f.calls,[['month',-1],['month',1],...['active','preparing','suspended','graduated','cancelled'].map(v=>['status',v]),...['lesson','pro','permanent','enrolled'].map(v=>['plan',v])]);
+ assert.deepEqual(f.calls,[['month',-1],['month',1],...['active','preparing','suspended','graduated','cancelled'].map(v=>['status',v]),...['lesson','pro','permanent','enrolled','entry'].map(v=>['plan',v])]);
  for(const key of ['unknown','__proto__','constructor',"active');sendReminders()"]){await f.click(f.button(key));await f.click(f.button('status-tab',{studentStatus:key}));await f.click(f.button('active-tab',{studentPlan:key}));}
- assert.equal(f.calls.length,11);
+ assert.equal(f.calls.length,12);
 });
 test('query input and clear preserve their separate table/card/page render contracts and exact text',()=>{
  const f=fixture();const text='  Synthetic <query> & " value  ';

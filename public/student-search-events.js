@@ -11,7 +11,7 @@ function handleStudentViewClick(event) {
       if (['active', 'preparing', 'suspended', 'graduated', 'cancelled'].includes(button.dataset.studentStatus)) return switchTab(button.dataset.studentStatus);
       return;
     case 'active-tab':
-      if (['lesson', 'pro', 'permanent', 'enrolled'].includes(button.dataset.studentPlan)) return switchActiveSubTab(button.dataset.studentPlan);
+      if (['lesson', 'pro', 'permanent', 'enrolled', 'entry'].includes(button.dataset.studentPlan)) return switchActiveSubTab(button.dataset.studentPlan);
       return;
     case 'clear-search':
       if (button.dataset.studentSearchView !== currentPage) return;
