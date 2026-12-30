@@ -164,14 +164,17 @@ export async function fetchFunnelDataForMonth(year, month) {
         LEFT JOIN LATERAL (
           SELECT l.lesson_date::date AS lesson_date, next_report.lesson_result
             FROM lessons l
-            LEFT JOIN lesson_reports next_report
+            LEFT JOIN ${process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true'
+              ? 'tutor_portal.lesson_reports' : 'lesson_reports'} next_report
               ON next_report.student_id = l.student_id
              AND next_report.lesson_date = l.lesson_date::date
+             ${process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true'
+               ? 'AND next_report.closed_at IS NULL AND (next_report.calendar_event_id IS NULL OR next_report.calendar_event_id=l.calendar_event_id)' : ''}
            WHERE l.student_id = cancelled.student_id
              AND l.lesson_date::date > cancelled.lesson_date
              AND l.lesson_date < $2::date
              AND l.created_at > cancelled.reported_at
-           ORDER BY l.lesson_date ASC
+           ORDER BY l.lesson_date ASC, l.lesson_time ASC, l.id ASC
            LIMIT 1
         ) next_lesson ON TRUE
        WHERE cancelled.lesson_date >= $1::date

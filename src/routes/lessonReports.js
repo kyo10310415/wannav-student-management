@@ -7,6 +7,8 @@ import {
 } from '../services/lessonReferenceService.js';
 
 const app = new Hono();
+const switched = () => process.env.TUTOR_PORTAL_ENABLED === 'true';
+const legacyLocked = () => switched() || process.env.TUTOR_PORTAL_SCHEMA_READY === 'true';
 const missionSubmissionOptions = new Set(['提出済み', '未提出', 'ミッションなし']);
 
 function validReportDate(value) {
@@ -23,6 +25,7 @@ function validReportStudentId(value) {
  * レッスン報告を作成または更新
  */
 app.post('/', async (c) => {
+  if (legacyLocked()) return c.json({ success:false, error:'新規報告はTutorポータルを利用してください。' },410);
   try {
     let body;
     try { body = await c.req.json(); }
@@ -200,6 +203,9 @@ app.get('/:studentId/:date', async (c) => {
       }, 404);
     }
 
+    if (result.rows.length > 1) {
+      return c.json({success:false,error:'同日に複数の報告があります。一覧で確認してください。'},409);
+    }
     return c.json({
       success: true,
       data: result.rows[0]
@@ -239,9 +245,11 @@ app.get('/', async (c) => {
     let sql = `
       SELECT 
         lr.*,
+        ${switched() ? 'p.lesson_time,' : ''}
         s.name as student_name,
         s.homeroom_tutor
       FROM lesson_reports lr
+      ${switched() ? 'LEFT JOIN tutor_portal.lesson_reports p ON p.id=lr.id' : ''}
       LEFT JOIN students s ON lr.student_id = s.student_id
       WHERE 1=1
     `;
@@ -281,7 +289,7 @@ app.get('/', async (c) => {
       paramIndex++;
     }
 
-    sql += ` ORDER BY lr.lesson_date DESC, lr.student_id ASC`;
+    sql += ` ORDER BY lr.lesson_date DESC, lr.student_id ASC, lr.id ASC`;
     sql += ` LIMIT $${paramIndex} OFFSET $${paramIndex + 1}`;
     params.push(limit, offset);
 
@@ -349,6 +357,7 @@ app.get('/', async (c) => {
  * レッスン報告を削除
  */
 app.delete('/:id', async (c) => {
+  if (legacyLocked()) return c.json({ success:false, error:'削除は停止しています。管理者に訂正を依頼してください。' },403);
   try {
     const id = c.req.param('id');
 

@@ -73,6 +73,7 @@ function findSpreadsheetCompletion(cache, studentId, lessonDate) {
  * lesson_reports is authoritative; the progress spreadsheet is the fallback.
  */
 export async function resolveLessonCompletionItems(items) {
+  const portal = process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true';
   const normalizedItems = [];
   const uniqueItems = [];
   const seen = new Set();
@@ -81,7 +82,7 @@ export async function resolveLessonCompletionItems(items) {
     const studentId = item.studentId;
     const lessonDate = toDateString(item.lessonDate);
     if (!studentId || !lessonDate) continue;
-    normalizedItems.push({ studentId, lessonDate });
+    normalizedItems.push({ studentId, lessonDate, ...(portal && item.calendarEventId ? {calendarEventId:item.calendarEventId} : {}) });
     const key = `${studentId}_${lessonDate}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -96,7 +97,7 @@ export async function resolveLessonCompletionItems(items) {
   try {
     const reportResult = await query(
       `SELECT student_id, lesson_date, lesson_result, reported_at
-         FROM lesson_reports
+         ${portal ? ',calendar_event_id,closed_at FROM tutor_portal.lesson_reports' : 'FROM lesson_reports'}
         WHERE student_id = ANY($1::text[])
           AND lesson_date::date = ANY($2::date[])`,
       [studentIds, lessonDates]
@@ -104,7 +105,16 @@ export async function resolveLessonCompletionItems(items) {
 
     for (const row of reportResult.rows) {
       const lessonDate = toDateString(row.lesson_date);
-      if (lessonDate) reportsByKey.set(`${row.student_id}_${lessonDate}`, row);
+      if (!lessonDate) continue;
+      const day = JSON.stringify([row.student_id,lessonDate]);
+      const key = JSON.stringify([row.student_id,lessonDate,row.calendar_event_id]);
+      for (const index of row.closed_at ? [day] : [key,day]) {
+        const previous = reportsByKey.get(index);
+        if (!previous || (previous.lesson_result!=='実施済み' && row.lesson_result==='実施済み') ||
+            (previous.lesson_result===row.lesson_result && row.reported_at>previous.reported_at)) {
+          reportsByKey.set(index,row);
+        }
+      }
     }
   } catch (error) {
     console.error('[Lesson Completion] Database lookup failed, using spreadsheet fallback:');
@@ -118,7 +128,9 @@ export async function resolveLessonCompletionItems(items) {
   }
 
   return normalizedItems.map(item => {
-    const report = reportsByKey.get(`${item.studentId}_${item.lessonDate}`);
+    const day = reportsByKey.get(JSON.stringify([item.studentId,item.lessonDate]));
+    const report = item.calendarEventId && day?.calendar_event_id
+      ? reportsByKey.get(JSON.stringify([item.studentId,item.lessonDate,item.calendarEventId])) : day;
     if (report) {
       return {
         ...item,
@@ -129,7 +141,7 @@ export async function resolveLessonCompletionItems(items) {
       };
     }
 
-    const fallback = findSpreadsheetCompletion(spreadsheetCache, item.studentId, item.lessonDate);
+    const fallback = !day && findSpreadsheetCompletion(spreadsheetCache, item.studentId, item.lessonDate);
     if (fallback) {
       return {
         ...item,

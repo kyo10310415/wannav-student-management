@@ -265,6 +265,12 @@ app.post('/generate', async (c) => {
       return c.json({ success: false, error: 'studentId と lessonDate は必須です' }, 400);
     }
 
+    const portal = process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true';
+    if (portal && (await query(`SELECT 1 FROM public.tutor_portal_slots
+        WHERE student_id=$1 AND lesson_date=$2 AND
+        EXISTS (SELECT 1 FROM tutor_portal.receipts WHERE reservation_id=slot_id) LIMIT 1`,[studentId,lessonDate])).rows.length) {
+      return c.json({success:false,error:'予約別の議事録は対象期間の一括生成を利用してください。'},409);
+    }
     // 1. 通常・PRO共通のレッスン識別子を確定
     let lessonReference = lessonNumber != null
       ? resolveLessonReference({ lesson_number: lessonNumber })
@@ -341,12 +347,12 @@ app.post('/generate', async (c) => {
 
     // 6. UPSERT
     const upsertResult = await query(
-      `INSERT INTO minutes
+      `INSERT INTO ${portal?'public.minutes':'minutes'}
           (student_id, student_name, lesson_date, lesson_number,
            drive_file_id, drive_file_name, transcript, generated_text,
            template_id, tutor_name, tutor_employee_id, quality_evaluation, created_at, updated_at)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
-       ON CONFLICT (student_id, lesson_date)
+       ON CONFLICT (student_id, lesson_date) ${portal?'WHERE portal_reservation_id IS NULL':''}
        DO UPDATE SET
            student_name   = EXCLUDED.student_name,
            lesson_number  = EXCLUDED.lesson_number,

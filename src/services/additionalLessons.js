@@ -32,7 +32,9 @@ export function parseRequests(rows) {
 export function matchRequests(requests, lessons, states, reports) {
   const used = new Set(states.map(s => s.event_id).filter(Boolean));
   const previous = new Map(states.map(s => [s.request_key, s]));
-  const completed = new Set(reports.map(r => normalizeStudentId(r.student_id) + ':' + r.lesson_date));
+  const keyOf = r => normalizeStudentId(r.student_id) + ':' + r.lesson_date + ':' + (r.calendar_event_id||'');
+  const corrected = new Set(reports.filter(r=>r.calendar_event_id && r.lesson_result && r.lesson_result!=='実施済み').map(keyOf));
+  const completed = new Set(reports.filter(r=>!r.lesson_result || r.lesson_result==='実施済み').map(keyOf));
   const events = lessons.filter(l => l.calendar_event_id && l.title?.includes('追加'))
     .map(l => ({ id: l.calendar_event_id, student: normalizeStudentId(l.student_id), date: sheetDate(l.lesson_date) }))
     .filter(l => l.student && l.date).sort((a,b) => a.date.localeCompare(b.date));
@@ -56,8 +58,9 @@ export function matchRequests(requests, lessons, states, reports) {
     return {
       request_key: r.key, event_id: event?.id ?? old?.event_id ?? null, lesson_date,
       booked: Boolean(old?.booked || event),
-      completed: Boolean(old?.completed || (lesson_date && r.deadline && r.date &&
-        r.date <= lesson_date && lesson_date <= r.deadline && completed.has(r.student + ':' + lesson_date)))
+      completed: Boolean((old?.completed && !corrected.has(r.student + ':' + old.lesson_date + ':' + old.event_id)) || (lesson_date && r.deadline && r.date &&
+        r.date <= lesson_date && lesson_date <= r.deadline && (completed.has(r.student + ':' + lesson_date + ':') ||
+         completed.has(r.student + ':' + lesson_date + ':' + (event?.id ?? old?.event_id)))))
     };
   });
 }
@@ -132,7 +135,9 @@ async function synchronize() {
       ...lessons.map(l => sheetDate(l.lesson_date))].filter(Boolean))];
     const { rows: reports } = await client.query(`
       SELECT student_id, to_char(lesson_date, 'YYYY-MM-DD') AS lesson_date
-      FROM lesson_reports WHERE lesson_result = '実施済み' AND lesson_date = ANY($1::date[])`, [dates]);
+      ${process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true'
+        ? ',calendar_event_id,lesson_result FROM tutor_portal.lesson_reports WHERE'
+        : "FROM lesson_reports WHERE lesson_result = '実施済み' AND"} lesson_date = ANY($1::date[])`, [dates]);
     const matches = matchRequests(requests, lessons, states, reports);
     const { rows: [cutoff] } = await client.query(`
       SELECT to_char(started_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD HH24:MI:SS') AS started_at,

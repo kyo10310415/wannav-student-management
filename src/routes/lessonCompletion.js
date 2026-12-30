@@ -70,7 +70,8 @@ app.get('/check', async (c) => {
       const result = await query(
         `SELECT * FROM lesson_reports 
          WHERE student_id = $1 
-         AND DATE(lesson_date) = DATE($2::date)`,
+         AND DATE(lesson_date) = DATE($2::date)
+         ORDER BY (lesson_result='実施済み') DESC, reported_at DESC, id DESC LIMIT 1`,
         [studentId, lessonDate]
       );
       
@@ -192,7 +193,8 @@ app.post('/batch', async (c) => {
       }, 400);
     }
     if (!items.every(item => item && typeof item === 'object' && !Array.isArray(item) &&
-        validCompletionStudentId(item.studentId) && validCompletionDate(item.lessonDate))) {
+        validCompletionStudentId(item.studentId) && validCompletionDate(item.lessonDate) &&
+        (item.calendarEventId===undefined || validCompletionStudentId(item.calendarEventId)))) {
       return c.json({ success: false, error: 'Invalid lesson completion items' }, 400);
     }
     

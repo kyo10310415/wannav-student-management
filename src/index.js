@@ -1,6 +1,7 @@
 import {installVnetTalents} from './integrations/vnetTalents.js';
 import { installRosterExport } from './integrations/rosterExport.js';
 import 'dotenv/config';
+import { portalRoutes, correctionRoutes, portalURL } from './routes/tutorPortal.js';
 import { autoLessonReport } from './jobs/autoLessonReport.js';
 import { captureTutorMonthSnapshot } from './services/tutorMonthSnapshotService.js';
 import { snapshotMonthlyActionPoints } from './services/actionPointHistoryService.js';
@@ -98,6 +99,8 @@ cron.schedule('*/5 * * * *', () => {
 });
 
 const app = new Hono();
+const tutorPortal = portalURL();
+app.route('/internal/tutor-portal', portalRoutes());
 installVnetTalents(app,{db:query});
 installRosterExport(app, { db: query });
 // First delivery at 10:00 JST, then catch late reservations / missed runs until midnight.
@@ -155,6 +158,7 @@ app.route('/api/lesson-completion', lessonCompletionRoutes);
 app.route('/api/lesson-report-reminder', lessonReportReminderRoutes);
 app.route('/api/vq-diagnosis', vqDiagnosisRoutes);
 app.route('/api/lesson-reports', lessonReportRoutes);
+app.route('/api/tutor-portal/corrections', correctionRoutes());
 app.route('/api/roster-approvals', rosterApprovals);
 app.route('/api/additional-lessons', additionalLessons);
 app.route('/api/red-list', redListRoutes);
@@ -184,6 +188,7 @@ app.get('/', (c) => {
         <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
         <script src="/authenticated-images.js?v=${Date.now()}"></script>
         <script src="/authenticated-broadcast-images.js?v=${Date.now()}"></script>
+        ${tutorPortal ? '<meta name="tutor-portal-url" content="'+tutorPortal+'">' : ''}
         <script src="/app.js?v=${Date.now()}"></script>
         <script src="/user-activity.js?v=${Date.now()}"></script>
         <script src="/extension-review.js?v=${Date.now()}"></script>
@@ -193,6 +198,7 @@ app.get('/', (c) => {
         <script src="/today-events.js?v=${Date.now()}"></script>
         <script src="/extension-stats-events.js?v=${Date.now()}"></script>
         <script src="/funnel-events.js?v=${Date.now()}"></script>
+        ${tutorPortal ? '<script src="/portal-corrections.js?v='+Date.now()+'"></script>' : ''}
         <script src="/lesson-report-events.js?v=${Date.now()}"></script>
         <script src="/student-search-events.js?v=${Date.now()}"></script>
         <script src="/student-filter-events.js?v=${Date.now()}"></script>
@@ -550,6 +556,7 @@ cron.schedule('0 14 * * *', async () => {
 });
 
 // Independent from minutes generation: a slow proof check must not delay existing jobs.
+if (process.env.TUTOR_PORTAL_ENABLED !== 'true' && process.env.TUTOR_PORTAL_SCHEMA_READY !== 'true')
 cron.schedule('10 * * * *', async () => {
   try { await autoLessonReport(); }
   catch { console.error('[AutoLessonReport] Hourly check failed'); }
