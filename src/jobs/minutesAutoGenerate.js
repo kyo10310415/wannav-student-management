@@ -79,9 +79,23 @@ async function runMinutesAutoGenerate(options) {
   // ── 1. 直近7日間に実施済み報告がある生徒を取得 ──────────────────────
   // lessons.lesson_date は TIMESTAMP 型。DATE にキャストして比較する
   // lessons.student_id は学籍番号文字列（students.student_id と同じ型）
+  const portal = process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true';
+  const keyOf = row => row.portal_reservation_id || `${row.student_id}__${row.lesson_date}`;
   let lessonsResult;
   try {
     lessonsResult = await query(
+      portal ? `SELECT DISTINCT r.student_id,s.name AS student_name,r.lesson_date::text,r.lesson_number,
+              r.pro_curriculum,r.pro_text_number,r.report_origin,raw.auto_evidence_file_id AS report_evidence_file_id,
+              r.reservation_id AS portal_reservation_id,r.tutor_id,r.tutor_name,r.lesson_time,
+              (SELECT count(*) > 1 FROM public.tutor_portal_slots x
+                 WHERE x.student_id=r.student_id AND x.lesson_date=r.lesson_date) AS multiple_slots
+         FROM tutor_portal.lesson_reports r
+         JOIN public.lesson_reports raw ON raw.id=r.id
+         JOIN students s ON s.student_id=r.student_id
+        WHERE r.lesson_date BETWEEN $1::date AND $2::date AND r.lesson_result='実施済み'
+          AND (r.reservation_id IS NOT NULL OR EXISTS (
+            SELECT 1 FROM lessons l WHERE l.student_id=r.student_id AND l.lesson_date::date=r.lesson_date))
+        ORDER BY lesson_date DESC,r.student_id` :
       `SELECT DISTINCT
               l.student_id,
               s.name                              AS student_name,
@@ -125,7 +139,7 @@ async function runMinutesAutoGenerate(options) {
     const datePlaceholders = dates.map((_, i) => `$${studentIds.length + i + 1}`).join(',');
     existingResult = await query(
       `SELECT id, student_id, lesson_date::text, transcript, quality_evaluation
-         FROM minutes
+         ${portal ? ',portal_reservation_id FROM public.minutes' : 'FROM minutes'}
         WHERE student_id IN (${sidPlaceholders})
           AND lesson_date::text IN (${datePlaceholders})`,
       [...studentIds, ...dates]
@@ -136,19 +150,19 @@ async function runMinutesAutoGenerate(options) {
   }
 
   const existingByKey = new Map(
-    existingResult.rows.map(row => [`${row.student_id}__${row.lesson_date}`, row])
+    existingResult.rows.map(row => [keyOf(row), row])
   );
   const verifiedSet = new Set(
     existingResult.rows
       .filter(row => isVerifiedMinutesQualityEvaluation(row.quality_evaluation))
-      .map(row => `${row.student_id}__${row.lesson_date}`)
+       .map(keyOf)
   );
   const newTargets = candidates.filter(
-    candidate => !existingByKey.has(`${candidate.student_id}__${candidate.lesson_date}`)
+    candidate => !existingByKey.has(keyOf(candidate))
   );
   const legacyTargets = candidates
     .filter(candidate => {
-      const key = `${candidate.student_id}__${candidate.lesson_date}`;
+      const key = keyOf(candidate);
       return existingByKey.has(key) && !verifiedSet.has(key);
     })
     .sort((left, right) => left.lesson_date.localeCompare(right.lesson_date));
@@ -203,11 +217,16 @@ async function runMinutesAutoGenerate(options) {
     const tag = `[MinutesAutoGen][${student_id}][${lesson_date}]`;
 
     try {
-      const existingMinute = existingByKey.get(`${student_id}__${lesson_date}`);
+      const existingMinute = existingByKey.get(keyOf(target));
+      const bySlot = !!target.portal_reservation_id;
+      const readTranscript = () => {
+        if (bySlot) return fetchAutoReportTranscript(student_id,lesson_date,{},target.multiple_slots ? target.lesson_time : null);
+        return report_origin === 'auto' ? fetchAutoReportTranscript(student_id,lesson_date) : fetchTranscript(student_id,lesson_date);
+      };
       if (existingMinute && !isVerifiedMinutesQualityEvaluation(existingMinute.quality_evaluation)) {
         let transcript = existingMinute.transcript;
         if (!transcript) {
-          const driveResult = await fetchTranscript(student_id, lesson_date);
+          const driveResult = await readTranscript();
           transcript = driveResult?.transcript || '';
         }
         if (!transcript) {
@@ -246,7 +265,7 @@ async function runMinutesAutoGenerate(options) {
       }
 
       // Drive から文字起こし取得
-      const driveResult = report_origin === 'auto' ? await fetchAutoReportTranscript(student_id, lesson_date) : await fetchTranscript(student_id, lesson_date);
+      const driveResult = await readTranscript();
       if (!driveResult || !driveResult.transcript || (report_origin === 'auto' && driveResult.fileId !== report_evidence_file_id)) {
         console.log("[MinutesJob] Transcript unavailable; skipped");
         skipCount++;
@@ -262,7 +281,7 @@ async function runMinutesAutoGenerate(options) {
 
       const [previousMinutesContext, resolvedTutor] = await Promise.all([
         getPreviousMinutesContext(student_id, lesson_date),
-        resolveMinutesTutor(student_id, lesson_date)
+        bySlot ? { tutorName:target.tutor_name,tutorEmployeeId:target.tutor_id } : resolveMinutesTutor(student_id, lesson_date)
       ]);
       const { generatedText, qualityEvaluation, qualityEvaluationError } = await buildMinutesResult({
         templateText: template.template_text,
@@ -277,14 +296,14 @@ async function runMinutesAutoGenerate(options) {
         previousMinutesContext,
       });
 
-      // UPSERT（同一 student_id × lesson_date は上書き）
+      // Keep legacy day rows and reservation rows independent, including concurrent retries.
       await query(
-        `INSERT INTO minutes
-            (student_id, student_name, lesson_date, lesson_number,
+        `INSERT INTO ${portal?'public.minutes':'minutes'}
+            (student_id, student_name, lesson_date, lesson_number,${bySlot?' portal_reservation_id,':''}
              drive_file_id, drive_file_name, transcript, generated_text,
              template_id, tutor_name, tutor_employee_id, quality_evaluation, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
-         ON CONFLICT (student_id, lesson_date)
+         VALUES ($1,$2,$3,$4,${bySlot?'$13,':''}$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
+         ON CONFLICT ${bySlot?'(portal_reservation_id)':portal?'(student_id, lesson_date) WHERE portal_reservation_id IS NULL':'(student_id, lesson_date)'}
          DO UPDATE SET
              student_name    = EXCLUDED.student_name,
              lesson_number   = EXCLUDED.lesson_number,
@@ -310,6 +329,7 @@ async function runMinutesAutoGenerate(options) {
           resolvedTutor.tutorName,
           resolvedTutor.tutorEmployeeId,
           qualityEvaluation ? JSON.stringify(qualityEvaluation) : null,
+          ...(bySlot?[target.portal_reservation_id]:[]),
         ]
       );
 

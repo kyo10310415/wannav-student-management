@@ -6,6 +6,7 @@ import { getBookingMonth } from '../services/bookingNotificationService.js';
 import { loadHandoverCalendars } from '../services/calendarHandover.js';
 
 const app = new Hono();
+const keepCalendar = () => process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true';
 
 /**
  * GET /api/lessons
@@ -122,6 +123,7 @@ app.get('/sync/:year/:month', async (c) => {
       // Insert the lesson
       try {
         await query(
+          keepCalendar() ? 'SELECT tutor_portal.sync_lesson($1,$2,$3,$4,$5,$6,$7,$8,$9)' :
           `INSERT INTO lessons 
             (calendar_event_id, student_id, tutor_name, lesson_date, title, description, meet_link, lesson_time, updated_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
@@ -143,7 +145,8 @@ app.get('/sync/:year/:month', async (c) => {
             lesson.title,
             lesson.description,
             lesson.meet_link,
-            lesson.lesson_time
+            lesson.lesson_time,
+            ...(keepCalendar() ? [lesson.tutor_calendar_id || null] : [])
           ]
         );
         validLessons++;
@@ -421,6 +424,7 @@ app.get('/sync-from-sheet', async (c) => {
       try {
         if (migrateSeriesSlot) await migrateSeriesSlot(client, lesson);
         await client.query(
+          keepCalendar() ? 'SELECT tutor_portal.sync_lesson($1,$2,$3,$4,$5,$6,$7,$8,$9)' :
           `INSERT INTO lessons 
             (calendar_event_id, student_id, tutor_name, lesson_date, title, description, meet_link, lesson_time, updated_at)
           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CURRENT_TIMESTAMP)
@@ -442,7 +446,8 @@ app.get('/sync-from-sheet', async (c) => {
             lesson.title,
             lesson.description,
             lesson.meet_link,
-            lesson.lesson_time
+            lesson.lesson_time,
+            ...(keepCalendar() ? [lesson.tutor_email || null] : [])
           ]
         );
         validLessons++;

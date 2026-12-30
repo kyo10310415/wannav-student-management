@@ -839,7 +839,7 @@ async function loadLessonDates() {
       const [, monthStr, dayStr] = lesson.lesson_date.split('T')[0].split('-');
       // 初期表示と同じく、シートの時刻を優先し、未設定時はDBの時刻を時差変換せずに使う。
       const time = lesson.lesson_time || `${utcDate.getUTCHours()}:${String(utcDate.getUTCMinutes()).padStart(2, '0')}`;
-      next[lesson.student_id].push({ date: utcDate, formatted: `${parseInt(monthStr)}/${parseInt(dayStr)}`, time });
+      next[lesson.student_id].push({ date: utcDate, formatted: `${parseInt(monthStr)}/${parseInt(dayStr)}`, time, calendarEventId:lesson.calendar_event_id });
     });
     Object.keys(next).forEach(studentId => { next[studentId].sort((a, b) => a.date - b.date); });
     lessonDates = next;
@@ -926,6 +926,7 @@ function _mergeLessonDataIntoCache(lessons) {
         date: utcDate,
         formatted: `${parseInt(monthStr)}/${parseInt(dayStr)}`,
         time: timeStr,
+        calendarEventId: lesson.calendar_event_id,
         meet_link: lesson.meet_link || null
       });
     }
@@ -5605,6 +5606,8 @@ async function renderTodayLessonsPage() {
 // Render today's student rows
 // Get lesson report button based on submission status
 function getLessonReportButton(studentId, lessonDate, studentName, tutorName) {
+  const portal = globalThis.document?.querySelector?.('meta[name="tutor-portal-url"]')?.content;
+  if (portal) return `<a class="px-3 py-1 bg-blue-600 text-white text-xs rounded" href="${escapeHtml(portal)}" target="_blank" rel="noopener noreferrer">Tutorポータル</a>`;
   const reportKey = `${studentId}-${lessonDate}`;
   const hasReport = lessonReportStatus[reportKey];
   
@@ -12411,9 +12414,9 @@ async function loadLessonCompletionBatch() {
     })() && cells.every(cell => root.contains(cell));
   try {
     const items = [];
-    snapshots.forEach(({ studentId, entries }) => entries.forEach(([, date]) => {
+    snapshots.forEach(({ studentId, entries }) => entries.forEach(([entry, date]) => {
       const year = date.getFullYear(), month = String(date.getMonth() + 1).padStart(2, '0'), day = String(date.getDate()).padStart(2, '0');
-      items.push({ studentId, lessonDate: `${year}-${month}-${day}` });
+      items.push({ studentId, lessonDate: `${year}-${month}-${day}`, ...(entry.calendarEventId && globalThis.document?.querySelector?.('meta[name="tutor-portal-url"]') ? {calendarEventId:entry.calendarEventId} : {}) });
     }));
     if (!items.length) return;
     const response = await axios.post(`${API_BASE}/api/lesson-completion/batch`, { items });
@@ -13920,6 +13923,8 @@ function resetToToday() {
 
 // ===== Lesson Report Modal =====
 function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
+  const portal = globalThis.document?.querySelector?.('meta[name="tutor-portal-url"]')?.content;
+  if (portal) return window.open(portal, '_blank', 'noopener,noreferrer');
   // Check if report already exists
   const reportKey = `${studentId}-${lessonDate}`;
   const existingReport = lessonReportStatus[reportKey];
@@ -14372,6 +14377,7 @@ async function renderLessonReportsPage() {
       </div>
       
       <!-- Results -->
+      <div id="portal-corrections"></div>
       <div id="lesson-reports-results" class="bg-white rounded-lg shadow-md p-6">
         <div class="flex justify-center items-center py-8">
           <i class="fas fa-spinner fa-spin text-gray-400 text-3xl"></i>
@@ -14402,6 +14408,7 @@ async function renderLessonReportsPage() {
 }
 
 async function searchLessonReports(page = 0) {
+  globalThis.portalCorrections?.load();
   reportCurrentPage = page;
   const resultsContainer = document.getElementById('lesson-reports-results');
   
@@ -14513,6 +14520,7 @@ function renderLessonReportsTable(data) {
 }
 
 function renderLessonReportRow(report) {
+  const correction = globalThis.portalCorrections?.button(report) || '';
   const lessonResultClass = {
     '実施済み': 'bg-green-100 text-green-800',
     '生徒様都合でリスケ': 'bg-yellow-100 text-yellow-800',
@@ -14526,7 +14534,7 @@ function renderLessonReportRow(report) {
   
   return `
     <tr class="hover:bg-gray-50">
-      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${escapeHtml(report.lesson_date)}</td>
+      <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${escapeHtml(report.lesson_date)}${report.lesson_time ? ' '+escapeHtml(report.lesson_time) : ''}${correction}</td>
       <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">${escapeHtml(report.student_id)}</td>
       <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${escapeHtml(report.student_name || '-')}</td>
       <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-600">${escapeHtml(report.tutor_name || '-')}</td>

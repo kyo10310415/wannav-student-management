@@ -1,6 +1,7 @@
 import { query } from '../db/connection.js';
 import { fetchLessonCompletionStatus } from '../services/cacheService.js';
 import axios from 'axios';
+import { unsubmittedSlots } from '../services/portalReminders.js';
 
 /**
  * Normalize student ID for comparison
@@ -21,9 +22,11 @@ async function sendLessonReportReminder() {
   try {
     console.log('[Lesson Report Reminder] Starting job...');
     
+    const portal = process.env.TUTOR_PORTAL_ENABLED === 'true';
+    if (!portal && process.env.TUTOR_PORTAL_SCHEMA_READY === 'true') return;
     const progressSpreadsheetId = process.env.PROGRESS_SPREADSHEET_ID;
     
-    if (!progressSpreadsheetId) {
+    if (!portal && !progressSpreadsheetId) {
       console.error('[Lesson Report Reminder] PROGRESS_SPREADSHEET_ID not configured');
       return;
     }
@@ -45,10 +48,12 @@ async function sendLessonReportReminder() {
     console.log(`[Lesson Report Reminder] Checking lessons for ${yesterdayStr}`);
     
     // Fetch lesson completion data from spreadsheet
-    const lessonCompletionMap = await fetchLessonCompletionStatus(progressSpreadsheetId);
+    const lessonCompletionMap = portal ? null : await fetchLessonCompletionStatus(progressSpreadsheetId);
     
     // Get all lessons scheduled for yesterday
-    const lessonsResult = await query(`
+    const lessonsResult = portal
+      ? { rows: await unsubmittedSlots(yesterdayStr,query) }
+      : await query(`
       SELECT 
         l.id,
         l.student_id,
@@ -140,51 +145,52 @@ async function sendLessonReportReminder() {
     for (const lesson of lessons) {
       const normalizedId = normalizeStudentId(lesson.student_id);
       
-      // PRIORITY 1: Check if lesson report exists in DATABASE
       let hasReport = false;
       let needsLessonReference = false;
       
-      try {
-        const dbReportResult = await query(
-          `SELECT id,lesson_number,to_jsonb(lesson_reports)->>'report_origin' AS report_origin FROM lesson_reports
-           WHERE student_id = $1 AND lesson_date = $2 
-           LIMIT 1`,
-          [lesson.student_id, yesterdayStr]
-        );
-        
-        if (dbReportResult.rows.length > 0) {
-          const saved = dbReportResult.rows[0];
-          needsLessonReference = saved.report_origin === 'auto' && saved.lesson_number === '未確認';
-          lesson.needs_lesson_reference = needsLessonReference;
-          hasReport = true;
-          console.log('[Lesson Report Reminder] Report found in database');
-        }
-      } catch (dbError) {
-        console.error(`[Lesson Report Reminder] Database check error:`);
-      }
-      
-      // PRIORITY 2: If not in database, check SPREADSHEET (fallback)
-      if (!hasReport) {
-        for (let dayOffset = 0; dayOffset <= 2; dayOffset++) {
-          const checkDate = new Date(yesterdayStr);
-          checkDate.setDate(checkDate.getDate() + dayOffset);
-          
-          const checkYear = checkDate.getFullYear();
-          const checkMonth = String(checkDate.getMonth() + 1).padStart(2, '0');
-          const checkDay = String(checkDate.getDate()).padStart(2, '0');
-          const checkDateStr = `${checkYear}-${checkMonth}-${checkDay}`;
-          
-          const key = `${normalizedId}_${checkDateStr}`;
-          const completionData = lessonCompletionMap.get(key);
-          
-          if (completionData) {
+      if (!portal) {
+        try {
+          const dbReportResult = await query(
+            `SELECT id,lesson_number,to_jsonb(lesson_reports)->>'report_origin' AS report_origin FROM lesson_reports
+             WHERE student_id = $1 AND lesson_date = $2
+             LIMIT 1`,
+            [lesson.student_id, yesterdayStr]
+          );
+
+          if (dbReportResult.rows.length > 0) {
+            const saved = dbReportResult.rows[0];
+            needsLessonReference = saved.report_origin === 'auto' && saved.lesson_number === '未確認';
+            lesson.needs_lesson_reference = needsLessonReference;
             hasReport = true;
-            console.log('[Lesson Report Reminder] Report found in spreadsheet');
-            break;
+            console.log('[Lesson Report Reminder] Report found in database');
+          }
+        } catch (dbError) {
+          console.error(`[Lesson Report Reminder] Database check error:`);
+        }
+
+        // PRIORITY 2: If not in database, check SPREADSHEET (fallback)
+        if (!hasReport) {
+          for (let dayOffset = 0; dayOffset <= 2; dayOffset++) {
+            const checkDate = new Date(yesterdayStr);
+            checkDate.setDate(checkDate.getDate() + dayOffset);
+
+            const checkYear = checkDate.getFullYear();
+            const checkMonth = String(checkDate.getMonth() + 1).padStart(2, '0');
+            const checkDay = String(checkDate.getDate()).padStart(2, '0');
+            const checkDateStr = `${checkYear}-${checkMonth}-${checkDay}`;
+
+            const key = `${normalizedId}_${checkDateStr}`;
+            const completionData = lessonCompletionMap.get(key);
+
+            if (completionData) {
+              hasReport = true;
+              console.log('[Lesson Report Reminder] Report found in spreadsheet');
+              break;
+            }
           }
         }
+
       }
-      
       // If NO report exists in EITHER source, send reminder
       if (!hasReport || needsLessonReference) {
         console.log('[Lesson Report Reminder] Report missing, sending reminder');
@@ -296,11 +302,12 @@ async function sendDiscordReminder(webhookUrl, userId, lesson, recipientType) {
         }
       ],
       footer: {
-        text: 'レッスン報告フォームから提出してください'
+        text: process.env.TUTOR_PORTAL_ENABLED==='true' ? 'Tutorポータルから提出してください' : 'レッスン報告フォームから提出してください'
       },
       timestamp: new Date().toISOString()
     };
     
+    if (process.env.TUTOR_PORTAL_ENABLED==='true') embed.url=process.env.TUTOR_PORTAL_URL;
     // IMPORTANT: Mentions must be in content, not in embed description
     const payload = {
       content: mention, // Mention goes here, not in embed

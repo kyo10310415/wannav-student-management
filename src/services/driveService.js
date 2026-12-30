@@ -310,7 +310,7 @@ export async function fetchTranscript(studentId, lessonDateStr, parentFolderId) 
 }
 
 /** Auto reporting must never borrow yesterday's transcript or a summary tab. */
-export async function fetchAutoReportTranscript(studentId, lessonDateStr, clients = {}) {
+export async function fetchAutoReportTranscript(studentId, lessonDateStr, clients = {}, slotTime = null) {
   const auth = clients.drive && clients.docs ? null : getAuthClient();
   const drive = clients.drive || google.drive({ version: 'v3', auth });
   const docs = clients.docs || google.docs({ version: 'v1', auth });
@@ -328,8 +328,13 @@ export async function fetchAutoReportTranscript(studentId, lessonDateStr, client
       const match = file.name?.match(/(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
       return match && `${match[1]}-${match[2].padStart(2, '0')}-${match[3].padStart(2, '0')}` === lessonDateStr;
     });
-    if (matches.length !== 1) return null;
-    const file = matches[0];
+    // A multi-slot day needs an exact time in the Drive filename, never a nearest-time guess.
+    const candidates = slotTime ? matches.filter(file => {
+      const time = file.name.match(/\d{4}[\/-]\d{1,2}[\/-]\d{1,2}\s+(\d{1,2}):(\d{2})\s+JST\b/);
+      return time && time[1].padStart(2,'0') + ':' + time[2] === slotTime;
+    }) : matches;
+    if (candidates.length !== 1) return null;
+    const file = candidates[0];
     const document = await docs.documents.get({ documentId: file.id, includeTabsContent: true });
     const tabs = flattenTabs(document.data.tabs || []).filter(tab => /文字起こし|transcript/i.test(tab.tabProperties?.title || ''));
     if (!tabs.length) return null;

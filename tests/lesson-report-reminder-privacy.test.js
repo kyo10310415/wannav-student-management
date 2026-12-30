@@ -40,6 +40,7 @@ async function fixture({ configured = true, empty = false, report = false, dbRep
   let source = (await readFile(new URL('../src/jobs/lessonReportReminder.js', import.meta.url), 'utf8'))
     .replace("import { query } from '../db/connection.js';", 'const { query } = deps;')
     .replace("import { fetchLessonCompletionStatus } from '../services/cacheService.js';", 'const { fetchLessonCompletionStatus } = deps;')
+    .replace("import { unsubmittedSlots } from '../services/portalReminders.js';", '')
     .replace("import axios from 'axios';", 'const { axios } = deps;');
   assert.equal(/\bimport(?:\s|\()/.test(source), false);
   const key = 'lessonReportPrivacyFixture' + sequence++;

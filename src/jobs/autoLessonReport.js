@@ -9,7 +9,7 @@ export function createAutoLessonReportJob({ db = query, ensure = ensureAutoLesso
   assess = assessAutomaticLesson, enabled = () => process.env.LESSON_AUTO_REPORT_ENABLED !== 'false' } = {}) {
   let running = false;
   return async function run(now = new Date()) {
-    if (!enabled()) return { disabled: true };
+    if (!enabled() || process.env.TUTOR_PORTAL_ENABLED==='true' || process.env.TUTOR_PORTAL_SCHEMA_READY==='true') return { disabled: true };
     if (running) return { busy: true };
     running = true;
     try {
