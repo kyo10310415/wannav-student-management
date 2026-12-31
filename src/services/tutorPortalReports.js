@@ -57,6 +57,59 @@ export async function transaction(work, acquire = getClient) {
   } finally { client.release(); }
 }
 
+// Serialize both intake paths, including a day-only report with no slot to lock.
+async function lockDay(db,r) {
+  await db('SELECT pg_advisory_xact_lock(7319,hashtext($1))',[JSON.stringify([r.student_id,r.lesson_date])]);
+}
+
+export async function manualOptions(db,student,day,actor) {
+  check(validText(actor?.email,255) && ['crew','leader','admin'].includes(actor.role),403);
+  const owned = await db(`SELECT student_id FROM students WHERE student_id=$1
+    AND ($2::boolean OR homeroom_tutor=$3)`,[student,actor.role!=='crew',actor.notion_name || null]);
+  check(owned.rows.length===1,403);
+  const slots = await db(`SELECT slot_id,lesson_time,closed_at IS NOT NULL AS closed
+    FROM public.tutor_portal_slots WHERE student_id=$1 AND lesson_date=$2
+    ORDER BY lesson_time,closed_at NULLS FIRST,slot_id`,[student,day]);
+  const reports = await db(`SELECT portal_reservation_id,lesson_result,lesson_number,
+    pro_curriculum,pro_text_number,mission_submission,report_origin FROM public.lesson_reports
+    WHERE student_id=$1 AND lesson_date=$2`,[student,day]);
+  return {slots:slots.rows,reports:reports.rows};
+}
+
+export async function saveManual(db,r,actor) {
+  validateFields(r);
+  await lockDay(db,r);
+  const {slots,reports}=await manualOptions(db,r.student_id,r.lesson_date,actor);
+  const id = r.reservation_id ?? null;
+  if (slots.length) {
+    conflict(uuid(id) && slots.some(s=>s.slot_id===id));
+    const {rows:[slot]}=await db(`SELECT closed_at FROM public.tutor_portal_slots
+      WHERE slot_id=$1 AND student_id=$2 AND lesson_date=$3 FOR UPDATE`,[id,r.student_id,r.lesson_date]);
+    conflict(slot && (!slot.closed_at || outcomes.slice(1,3).includes(r.lesson_result)));
+    // Never guess which reservation an earlier day-only submission belonged to.
+    conflict(!reports.some(x=>x.portal_reservation_id===null));
+    conflict(!(await db(`SELECT 1 FROM tutor_portal.receipts WHERE reservation_id=$1
+      AND lesson_report_id IS NULL`,[id])).rows.length);
+  } else conflict(id===null);
+  const values = [r.student_id,r.lesson_date,r.lesson_result,r.lesson_number,r.pro_curriculum??null,
+    r.pro_text_number??null,actor.email,actor.role==='crew'?actor.tutor_name:r.tutor_name||null,
+    r.mission_submission??null,id,r.mission_submission!==undefined];
+  const target=id ? '(portal_reservation_id)' : '(student_id,lesson_date) WHERE portal_reservation_id IS NULL';
+  const {rows:[row]}=await db(`INSERT INTO public.lesson_reports AS old
+    (student_id,lesson_date,lesson_result,lesson_number,pro_curriculum,pro_text_number,
+     reported_by,tutor_name,mission_submission,portal_reservation_id,report_origin,reported_at,updated_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'manual',now(),now())
+    ON CONFLICT ${target} DO UPDATE SET
+      lesson_result=excluded.lesson_result,lesson_number=excluded.lesson_number,
+      pro_curriculum=excluded.pro_curriculum,pro_text_number=excluded.pro_text_number,
+      reported_by=excluded.reported_by,tutor_name=excluded.tutor_name,
+      mission_submission=CASE WHEN $11 THEN excluded.mission_submission ELSE old.mission_submission END,
+      report_origin='manual',reported_at=now(),updated_at=now()
+    RETURNING *`,values);
+  if (row.lesson_result==='実施済み') await updateMinutes(db,row);
+  return row;
+}
+
 export async function submit(db,r) {
   validateSubmission(r);
   await db('SELECT pg_advisory_xact_lock(hashtext($1))',[r.report_id]);
@@ -67,6 +120,7 @@ export async function submit(db,r) {
     return ack;
   }
   // Lock the slot before checking its assigned tutor and whether it was rescheduled.
+  await lockDay(db,r);
   const locked = await db('SELECT slot_id FROM public.tutor_portal_slots WHERE slot_id=$1 FOR UPDATE',[r.reservation_id]);
   conflict(locked.rows.length === 1);
   const {rows:[slot]} = await db(`SELECT s.* FROM tutor_portal.slot_owners s
@@ -87,13 +141,21 @@ export async function submit(db,r) {
     const legacy = await db(`SELECT id FROM public.lesson_reports
       WHERE student_id=$1 AND lesson_date=$2 AND portal_reservation_id IS NULL`, [r.student_id,r.lesson_date]);
     conflict(!legacy.rows.length);
-    const stored = await db(`INSERT INTO public.lesson_reports
+    const {rows:[manual]} = await db(`SELECT id FROM public.lesson_reports
+      WHERE portal_reservation_id=$1 AND report_origin='manual' AND student_id=$2 AND lesson_date=$3
+      FOR UPDATE`,[r.reservation_id,r.student_id,r.lesson_date]);
+    if (manual) id=manual.id;
+    else {
+      const stored = await db(`INSERT INTO public.lesson_reports
       (student_id,lesson_date,lesson_result,lesson_number,pro_curriculum,pro_text_number,mission_submission,
        reported_by,tutor_name,reported_at,portal_reservation_id,report_origin)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::timestamptz,$11,'portal') RETURNING id`,
       [r.student_id,r.lesson_date,r.lesson_result,r.lesson_number,r.pro_curriculum??null,r.pro_text_number??null,
        r.mission_submission??null,slot.email,slot.owner_name,r.confirmed_at,r.reservation_id]);
-    id = stored.rows[0].id;
+      id = stored.rows[0].id;
+    }
+  } else {
+    conflict(!(await db('SELECT 1 FROM public.lesson_reports WHERE portal_reservation_id=$1',[r.reservation_id])).rows.length);
   }
   await db(`INSERT INTO tutor_portal.receipts(report_id,reservation_id,lesson_report_id,tutor_id,submitted)
     VALUES ($1,$2,$3,$4,$5)`,[r.report_id,r.reservation_id,id,r.tutor_id,JSON.stringify(r)]);
@@ -154,6 +216,16 @@ export async function requestCorrection(db, body) {
   return { success:true, request_id:body.request_id };
 }
 
+async function updateMinutes(db,row) {
+  const key = resolveLessonReference(row).lessonKey;
+  await db(`UPDATE public.minutes SET lesson_number=$1,updated_at=now(),
+    generated_text=replace(
+      replace(generated_text,'- レッスン番号: （未確認）回目','- レッスン番号: '||$2),
+      '- レッスン番号: （未確認）','- レッスン番号: '||$2)
+    WHERE student_id=$3 AND lesson_date=$4 AND portal_reservation_id IS NOT DISTINCT FROM $5::uuid`,
+    [key,formatLessonLabel(key),row.student_id,row.lesson_date,row.portal_reservation_id]);
+}
+
 export async function decide(db,actor,body) {
   check(isObject(body) && validText(body.reason,1000));
   const direct = body.action==='correct';
@@ -179,15 +251,7 @@ export async function decide(db,actor,body) {
     await db(`UPDATE public.lesson_reports SET lesson_result=$2,lesson_number=$3,pro_curriculum=$4,
       pro_text_number=$5,mission_submission=$6,updated_at=now() WHERE id=$1`,
       [row.id,...fields.map(k => next[k])]);
-    if (next.lesson_result==='実施済み') {
-      const key = resolveLessonReference(next).lessonKey;
-      await db(`UPDATE public.minutes SET lesson_number=$1,updated_at=now(),
-        generated_text=replace(
-          replace(generated_text,'- レッスン番号: （未確認）回目','- レッスン番号: '||$2),
-          '- レッスン番号: （未確認）','- レッスン番号: '||$2)
-        WHERE student_id=$3 AND lesson_date=$4 AND portal_reservation_id IS NOT DISTINCT FROM $5::uuid`,
-        [key,formatLessonLabel(key),row.student_id,row.lesson_date,row.portal_reservation_id]);
-    }
+    if (next.lesson_result==='実施済み') await updateMinutes(db,next);
   }
   if (direct) {
     await db(`INSERT INTO tutor_portal.corrections

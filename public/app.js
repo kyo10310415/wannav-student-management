@@ -5607,12 +5607,14 @@ async function renderTodayLessonsPage() {
 // Get lesson report button based on submission status
 function getLessonReportButton(studentId, lessonDate, studentName, tutorName) {
   const portal = globalThis.document?.querySelector?.('meta[name="tutor-portal-url"]')?.content;
-  if (portal) return `<a class="px-3 py-1 bg-blue-600 text-white text-xs rounded" href="${escapeHtml(portal)}" target="_blank" rel="noopener noreferrer">Tutorポータル</a>`;
   const reportKey = `${studentId}-${lessonDate}`;
   const hasReport = lessonReportStatus[reportKey];
   
   const attribute = value => escapeHtml(String(value ?? '')).replace(/"/g, '&quot;');
   const reportAttributes = `data-report-prepare-action="open" data-report-student-id="${attribute(studentId)}" data-report-date="${attribute(lessonDate)}" data-report-student-name="${attribute(studentName)}" data-report-tutor-name="${attribute(tutorName)}"`;
+  if (portal) return `<div class="flex gap-2 items-center">
+    <a class="px-3 py-1 bg-blue-600 text-white text-xs rounded" href="${attribute(portal)}" target="_blank" rel="noopener noreferrer">Tutorポータル</a>
+    <button ${reportAttributes} class="px-3 py-1 bg-green-600 text-white text-xs rounded">手動報告</button></div>`;
 
   if (hasReport) {
     // 提出済み - 青色で表示
@@ -13924,10 +13926,9 @@ function resetToToday() {
 // ===== Lesson Report Modal =====
 function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
   const portal = globalThis.document?.querySelector?.('meta[name="tutor-portal-url"]')?.content;
-  if (portal) return window.open(portal, '_blank', 'noopener,noreferrer');
   // Check if report already exists
   const reportKey = `${studentId}-${lessonDate}`;
-  const existingReport = lessonReportStatus[reportKey];
+  const existingReport = portal ? null : lessonReportStatus[reportKey];
   
   const modal = document.createElement('div');
   modal.id = 'lessonReportModal';
@@ -13953,6 +13954,11 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
         </div>
         
         <form id="lessonReportForm" class="space-y-6">
+          ${portal ? `<div><label for="manualReservation" class="block text-sm font-semibold mb-2">対象予約</label>
+            <select id="manualReservation" required class="w-full border rounded-lg px-4 py-2">
+              <option value="">予約を確認中…</option>
+            </select>
+            <p id="manualReservationInfo" class="mt-2 text-sm text-gray-600" role="status"></p></div>` : ''}
           <!-- レッスン結果 -->
           <div>
             <label class="block text-sm font-semibold text-gray-700 mb-2">
@@ -13984,6 +13990,7 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
             </label>
             <select id="lessonNumber" required data-report-pro-fields class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent">
               <option value="">選択してください</option>
+              ${portal ? '<option value="0">0</option>' : ''}
               ${Array.from({length: 28}, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}
               <option value="PROプラン">PROプラン</option>
             </select>
@@ -14015,6 +14022,7 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
               </label>
               <select id="proTextNumber" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent">
                 <option value="">選択してください</option>
+                ${portal ? '<option value="0">0</option>' : ''}
                 ${Array.from({length: 12}, (_, i) => `<option value="${i + 1}">${i + 1}</option>`).join('')}
               </select>
             </div>
@@ -14037,6 +14045,7 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
   document.body.appendChild(modal);
   
   // Load existing data if available
+  if (portal) loadManualReservations(modal, studentId, lessonDate);
   if (existingReport) {
     document.getElementById('lessonResult').value = existingReport.lesson_result || '';
     document.getElementById('missionSubmission').value = existingReport.mission_submission ?? '';
@@ -14054,6 +14063,51 @@ function showLessonReportModal(studentId, lessonDate, studentName, tutorName) {
     e.preventDefault();
     await submitLessonReport(studentId, lessonDate, tutorName);
   });
+}
+
+async function loadManualReservations(modal, studentId, day) {
+  const token = sessionToken;
+  const select = modal.querySelector('#manualReservation');
+  const info = modal.querySelector('#manualReservationInfo');
+  const save = modal.querySelector('button[type="submit"]');
+  save.disabled = true;
+  try {
+    const {data} = await axios.get(`${API_BASE}/api/lesson-reports/manual-options/${encodeURIComponent(day)}/${encodeURIComponent(studentId)}`,
+      {headers:{Authorization:`Bearer ${token}`}});
+    if (!modal.isConnected || sessionToken !== token) return;
+    const {slots,reports} = data;
+    if (!data.success || !Array.isArray(slots) || !Array.isArray(reports)) throw Error();
+    if (slots.length && reports.some(r=>!r.portal_reservation_id)) {
+      select.replaceChildren(new Option('要確認',''));
+      info.textContent='予約に紐づかない日別報告があるため、管理者の照合が必要です。';
+      return;
+    }
+    select.replaceChildren();
+    if (!slots.length) select.add(new Option('予約なし（日別報告）','daily'));
+    if (slots.length>1) select.add(new Option('対象の時刻を選択してください',''));
+    for (const s of slots) {
+      const report=reports.find(r=>r.portal_reservation_id===s.slot_id);
+      const sameTime=slots.filter(x=>x.lesson_time===s.lesson_time).length>1;
+      const label=(s.lesson_time||'時刻未設定')+(s.closed?'（変更前・リスケのみ）':'')+
+        (sameTime?' #'+s.slot_id.slice(0,8):'')+(report?' ・報告済み':'');
+      select.add(new Option(label,s.slot_id));
+    }
+    const fill=()=>{
+      const row=reports.find(r=>(r.portal_reservation_id||'daily')===select.value);
+      for(const [id,key] of [['lessonResult','lesson_result'],['lessonNumber','lesson_number'],
+        ['missionSubmission','mission_submission'],['proCurriculum','pro_curriculum'],['proTextNumber','pro_text_number']])
+        modal.querySelector('#'+id).value=row?.[key]??'';
+      toggleProFields();
+      save.disabled=!select.value;
+      info.textContent=row?.report_origin==='portal'
+        ? 'この予約にはポータルの報告があります。保存すると手動報告が優先され、原本は履歴に残ります。'
+        : '同じ予約では中央管理の手動報告が優先されます。';
+    };
+    select.addEventListener('change',fill);
+    fill();
+  } catch {
+    info.textContent='予約を取得できません。画面を開き直してください。';
+  }
 }
 
 function toggleProFields() {
@@ -14127,7 +14181,10 @@ async function submitLessonReport(studentId, lessonDate, tutorName) {
     }
     
     // API送信
+    const reservation = modal?.querySelector?.('#manualReservation');
+    if (reservation && !reservation.value) return;
     const response = await axios.post(`${API_BASE}/api/lesson-reports`, {
+      ...(reservation ? {reservation_id:reservation.value==='daily'?null:reservation.value} : {}),
       student_id: studentId,
       lesson_date: lessonDate,
       lesson_result: lessonResult,
