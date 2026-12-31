@@ -168,8 +168,9 @@ LEFT JOIN LATERAL (
 CREATE VIEW tutor_portal.lesson_reports AS
   SELECT r.id,r.student_id,r.lesson_date,r.lesson_result,r.lesson_number,r.pro_curriculum,
          r.pro_text_number,r.mission_submission,r.tutor_name,r.reported_at,r.report_origin,
-         p.report_id,p.reservation_id,p.tutor_id,s.calendar_event_id,s.lesson_time,s.closed_at
+         p.report_id,r.portal_reservation_id AS reservation_id,coalesce(p.tutor_id,s.employee_id) AS tutor_id,
+         s.calendar_event_id,s.lesson_time,s.closed_at
   FROM lesson_reports r JOIN tutor_portal.active_students a USING(student_id)
   LEFT JOIN tutor_portal.receipts p ON p.lesson_report_id=r.id
-  LEFT JOIN tutor_portal_slots s ON s.slot_id=p.reservation_id;
+  LEFT JOIN tutor_portal.slot_owners s ON s.slot_id=r.portal_reservation_id;
 COMMIT;

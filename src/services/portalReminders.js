@@ -27,7 +27,7 @@ export async function unsubmittedSlots(day,db,env=process.env,request=fetch) {
       AND x.lesson_date=$1 AND x.lesson_time IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM tutor_portal.receipts p WHERE p.reservation_id=x.slot_id)
       AND NOT EXISTS (SELECT 1 FROM public.lesson_reports r WHERE r.student_id=x.student_id
-        AND r.lesson_date=x.lesson_date AND r.portal_reservation_id IS NULL)
+        AND r.lesson_date=x.lesson_date AND (r.portal_reservation_id IS NULL OR r.portal_reservation_id=x.slot_id))
     ORDER BY x.lesson_time`,[day]);
   return rows.filter(s=>!submitted.has(s.slot_id)&&!submitted.has(key(s)));
 }

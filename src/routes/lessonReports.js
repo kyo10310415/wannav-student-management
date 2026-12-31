@@ -25,7 +25,7 @@ function validReportStudentId(value) {
  * レッスン報告を作成または更新
  */
 app.post('/', async (c) => {
-  if (legacyLocked()) return c.json({ success:false, error:'新規報告はTutorポータルを利用してください。' },410);
+  if (legacyLocked() && !switched()) return c.json({ success:false, error:'切替作業中です。しばらくお待ちください。' },503);
   try {
     let body;
     try { body = await c.req.json(); }
@@ -78,6 +78,13 @@ app.post('/', async (c) => {
       }
     }
 
+    if (switched()) {
+      if (!validReportStudentId(student_id) || !validReportDate(lesson_date))
+        return c.json({success:false,error:'学籍番号と日付を確認してください'},400);
+      const {transaction,saveManual}=await import('../services/tutorPortalReports.js');
+      const row=await transaction(db=>saveManual(db,body,reporter));
+      return c.json({success:true,data:row});
+    }
     await ensureAutoLessonReportSchema();
     // UPSERT（存在すれば更新、なければ挿入）
     const result = await query(
@@ -142,11 +149,30 @@ app.post('/', async (c) => {
       data: result.rows[0]
     });
   } catch (error) {
+    if (switched() && [400,403,409].includes(error.status)) {
+      const message=error.status===409?'予約と既存報告の照合が必要です。再読込して対象予約を確認してください。':
+        error.status===403?'担当生徒を確認できません':'報告内容を確認してください';
+      return c.json({success:false,error:message},error.status);
+    }
     console.error('❌ レッスン報告保存エラー:');
     return c.json({
       success: false,
       error: 'Lesson report operation failed'
     }, 500);
+  }
+});
+
+app.get('/manual-options/:date/:studentId',async c=>{
+  if (!switched()) return c.notFound();
+  const {date,studentId}=c.req.param();
+  if (!validReportDate(date) || !validReportStudentId(studentId)) return c.json({success:false},400);
+  c.header('Cache-Control','private, no-store');
+  try {
+    const {manualOptions}=await import('../services/tutorPortalReports.js');
+    const data=await manualOptions(query,studentId,date,c.get('authenticatedUser'));
+    return c.json({success:true,...data});
+  } catch (e) {
+    return c.json({success:false,error:'予約を確認できません'},e.status===403?403:503);
   }
 });
 

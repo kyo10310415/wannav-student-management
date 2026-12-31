@@ -6,7 +6,7 @@ import { Hono } from 'hono';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { portalRoutes, correctionRoutes } from '../src/routes/tutorPortal.js';
-import { transaction, validateSubmission } from '../src/services/tutorPortalReports.js';
+import { transaction, validateSubmission, saveManual, manualOptions } from '../src/services/tutorPortalReports.js';
 import { unsubmittedSlots } from '../src/services/portalReminders.js';
 import { fetchAutoReportTranscript } from '../src/services/driveService.js';
 import * as reference from '../src/services/lessonReferenceService.js';
@@ -39,11 +39,15 @@ test('dedicated credential, browser exclusion, size limits, disabled-by-default,
   assert.equal(calls,1);
 });
 
-test('closed legacy writes stay closed for admins, too',async t=>{
+test('manual reports pause during migration and deletion stays closed after switch',async t=>{
   const before = process.env.TUTOR_PORTAL_ENABLED;
+  const ready = process.env.TUTOR_PORTAL_SCHEMA_READY;
+  process.env.TUTOR_PORTAL_SCHEMA_READY='true';
+  process.env.TUTOR_PORTAL_ENABLED='false';
+  t.after(()=>{if (ready===undefined) delete process.env.TUTOR_PORTAL_SCHEMA_READY; else process.env.TUTOR_PORTAL_SCHEMA_READY=ready;});
+  assert.equal((await reports.request('/',post(fixture))).status,503);
   process.env.TUTOR_PORTAL_ENABLED='true';
   t.after(()=>{if (before===undefined) delete process.env.TUTOR_PORTAL_ENABLED; else process.env.TUTOR_PORTAL_ENABLED=before;});
-  assert.equal((await reports.request('/',post(fixture))).status,410);
   assert.equal((await reports.request('/1',{method:'DELETE'})).status,403);
 });
 
@@ -55,6 +59,20 @@ test('validates server identities, dates, results, PRO and planned material befo
     {lesson_result:'Tutor都合でリスケ',lesson_number:null},{lesson_result:'審査のみ'}]) {
     assert.throws(()=>validateSubmission({...fixture,...invalid}));
   }
+});
+
+test('accepts zero as a material number while rejecting missing and invalid numbers',()=>{
+  const pro = {...fixture,lesson_number:'PROプラン',pro_curriculum:'バズコンテンツ量産術',pro_text_number:'0'};
+  validateSubmission({...fixture,lesson_number:'0'});
+  validateSubmission(pro);
+  assert.equal(reference.resolveLessonReference({lesson_number:'0'}).nextLessonKey,'1');
+  assert.equal(reference.resolveLessonReference(pro).lessonKey,'Pro_バズ_0');
+  assert.equal(reference.resolveLessonReference(pro).nextLessonKey,'Pro_バズ_1');
+  for (const num of ['',null,'00','-1','0.5']) {
+    assert.throws(()=>validateSubmission({...fixture,lesson_number:num}));
+    assert.throws(()=>validateSubmission({...pro,pro_text_number:num}));
+  }
+  assert.throws(()=>validateSubmission({...pro,pro_text_number:'13'}));
 });
 
 test('rollback on write error; never leak database messages',async()=>{
@@ -128,7 +146,7 @@ test('isolated PostgreSQL migration, reschedules, handoff, two reports/day, idem
     CREATE SCHEMA wannav_active;
     CREATE VIEW wannav_active.lessons AS SELECT * FROM public.lessons WHERE student_id<>'archived' WITH LOCAL CHECK OPTION;
     CREATE VIEW wannav_active.students AS SELECT * FROM public.students WHERE student_id<>'archived' WITH LOCAL CHECK OPTION;
-    INSERT INTO students VALUES ('0001');
+    INSERT INTO students VALUES ('0001','Test','T');
     INSERT INTO tutors VALUES ('T1','Test'),('T2','Helper');
     INSERT INTO booking_tutor_accounts VALUES ('T1','Test','T','fixture@oneloopinc.net'),('T2','Helper','H','helper@oneloopinc.net');
     INSERT INTO lessons(calendar_event_id,student_id,lesson_date,lesson_time,tutor_name)
@@ -148,6 +166,15 @@ test('isolated PostgreSQL migration, reschedules, handoff, two reports/day, idem
   admin.route('/manage',correctionRoutes(env,run));
   const slots = async()=>(await db.query('SELECT * FROM tutor_portal.slot_owners ORDER BY lesson_time')).rows;
   assert.equal((await slots())[0].employee_id,null);
+  const {matchCalendars}=await import('../src/services/portalCalendars.js');
+  const sheetRow={calendar_event_id:'a',lesson_date:'2026-12-20',lesson_time:'12:30',
+    student_id:'0001',tutor_email:'fixture@oneloopinc.net'};
+  const match=rows=>matchCalendars(db.query.bind(db),rows,new Map([['0001',{email:sheetRow.tutor_email}]]));
+  await match([{...sheetRow,tutor_email:'helper@oneloopinc.net'},{...sheetRow,lesson_time:'14:00'}]);
+  assert.equal((await slots())[0].employee_id,null);
+  await match([sheetRow]);
+  assert.equal((await slots())[0].employee_id,'T1');
+  assert.equal((await slots())[1].employee_id,null);
   const sync = (event,time) => db.query(`SELECT tutor_portal.sync_lesson($1,'0001','T','2026-12-20',NULL,NULL,NULL,$2,$3)`,
     [event,time,fixture.confirmed_by.toUpperCase()]);
   await sync('a','12:30');
@@ -225,4 +252,36 @@ test('isolated PostgreSQL migration, reschedules, handoff, two reports/day, idem
   assert.deepEqual((await calculateStudentLessonStats(db.query.bind(db)))['0001'],{
     lesson_progress:'3',absence_count:1,completed_count:2,total_reports:4
   });
+
+  const crew={email:fixture.confirmed_by,role:'crew',notion_name:'T',tutor_name:'Test'};
+  const manual=r=>run(q=>saveManual(q,r,crew));
+  assert.equal((await manualOptions(db.query.bind(db),'0001',first.lesson_date,crew)).slots.length,4);
+  await assert.rejects(run(q=>saveManual(q,second,{...crew,notion_name:'not-assigned'})),{status:403});
+  await assert.rejects(manual({...second,reservation_id:null}),{status:409});
+  await assert.rejects(manual({...second,reservation_id:randomUUID()}),{status:409});
+  const row=await manual({...second,lesson_number:'7'});
+  assert.equal(row.report_origin,'manual');
+  assert.equal((await manual({...second,lesson_number:'8'})).id,row.id);
+  const receipt=(await db.query('SELECT submitted FROM tutor_portal.receipts WHERE reservation_id=$1',[b.slot_id])).rows[0];
+  assert.equal(receipt.submitted.lesson_number,'1');
+  assert.equal(await submit(receipt.submitted),200);
+  assert.equal((await db.query('SELECT lesson_number FROM lesson_reports WHERE id=$1',[row.id])).rows[0].lesson_number,'8');
+  assert.equal((await db.query('SELECT lesson_number FROM minutes WHERE portal_reservation_id=$1',[b.slot_id])).rows[0].lesson_number,'8');
+  assert.equal((await db.query('SELECT count(*)::int n FROM lesson_reports')).rows[0].n,4);
+  await sync('manual-first','18:30');
+  const last=(await slots()).at(-1);
+  const late={...first,calendar_event_id:'manual-first',lesson_time:'18:30',report_id:randomUUID(),reservation_id:last.slot_id};
+  const entered=await manual({...late,lesson_number:'0'});
+  assert.equal((await db.query('SELECT reservation_id FROM tutor_portal.lesson_reports WHERE id=$1',[entered.id])).rows[0].reservation_id,last.slot_id);
+  assert.equal(await submit(late),200);
+  assert.equal(await submit(late),200);
+  assert.equal((await (await app.request('/reports/'+late.report_id,{headers})).json()).report.lesson_number,'0');
+  assert.equal((await db.query('SELECT count(*)::int n FROM lesson_reports')).rows[0].n,5);
+  const daily={...first,lesson_date:'2026-12-19',reservation_id:null};
+  const saved=await manual(daily);
+  assert.equal((await manual({...daily,lesson_number:'5'})).id,saved.id);
+  await db.query("SELECT tutor_portal.sync_lesson('late','0001','T','2026-12-19',NULL,NULL,NULL,'12:30',$1)",[fixture.confirmed_by]);
+  const newSlot=(await slots()).find(s=>s.calendar_event_id==='late');
+  await assert.rejects(manual({...daily,reservation_id:newSlot.slot_id}),{status:409});
+  assert.equal(await submit({...daily,report_id:randomUUID(),reservation_id:newSlot.slot_id,calendar_event_id:'late'}),409);
 });

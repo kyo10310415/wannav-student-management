@@ -89,6 +89,16 @@ if (process.env.ROSTER_RELEASE_SHA256) {
   await startRosterRelease();
 }
 
+const migratingReports = process.env.TUTOR_PORTAL_MAINTENANCE === 'true';
+if (process.env.TUTOR_PORTAL_BACKFILL === 'true' && process.env.TUTOR_PORTAL_SCHEMA_READY === 'true') {
+  const { backfillCalendars } = await import('./services/portalCalendars.js');
+  try {
+    console.log('Portal calendars matched:',await backfillCalendars(query,process.env));
+  } catch {
+    console.error('Portal calendar backfill unavailable');
+  }
+}
+
 const chatgptProvisionedOAuth = process.env.CHATGPT_PROVISION_OAUTH === 'true'
   ? await provisionOAuth({pool:getPool(),password:process.env.CHATGPT_OAUTH_RUNTIME_PASSWORD,connectionString:process.env.DATABASE_URL})
   : null;
@@ -122,6 +132,17 @@ app.all('/integrations/chatgpt/v1/*', async c => {
 app.use('*', browserSecurityHeaders);
 app.use('*', cors());
 configureInternalApi(installApiAccess(app, { db: query }));
+if (migratingReports) {
+  app.use('/api/*',async (c,next)=>{
+    const path=c.req.path;
+    if (/^\/api\/lessons\/sync(?:-from-sheet|\/)/.test(path) ||
+        /^\/api\/lesson-report-reminder(?:\/|$)/.test(path) ||
+        (!['GET','HEAD'].includes(c.req.method) && /^\/api\/(?:lesson-reports|minutes)(?:\/|$)/.test(path))) {
+      return c.json({success:false,error:'レッスン報告の切替中です。しばらくお待ちください。'},503);
+    }
+    return next();
+  });
+}
 
 // Serve static files from public directory
 // Use absolute path to avoid path issues
@@ -401,7 +422,7 @@ cron.schedule('0 10 * * *', async () => {
 
 // Schedule lesson report reminder (daily at 17:00 JST)
 // Checks yesterday's lessons and sends reminders for unreported lessons
-if (process.env.LESSON_REPORT_REMINDER_ENABLED !== 'false') {
+if (process.env.TUTOR_PORTAL_MAINTENANCE !== 'true' && process.env.LESSON_REPORT_REMINDER_ENABLED !== 'false') {
   console.log('Lesson report reminder: ENABLED (17:00 JST daily)');
   cron.schedule('0 17 * * *', async () => {
     console.log('Running lesson report reminder at 17:00 JST...');
@@ -556,7 +577,7 @@ cron.schedule('0 14 * * *', async () => {
 });
 
 // Independent from minutes generation: a slow proof check must not delay existing jobs.
-if (process.env.TUTOR_PORTAL_ENABLED !== 'true' && process.env.TUTOR_PORTAL_SCHEMA_READY !== 'true')
+if (process.env.TUTOR_PORTAL_MAINTENANCE !== 'true' && process.env.TUTOR_PORTAL_ENABLED !== 'true' && process.env.TUTOR_PORTAL_SCHEMA_READY !== 'true')
 cron.schedule('10 * * * *', async () => {
   try { await autoLessonReport(); }
   catch { console.error('[AutoLessonReport] Hourly check failed'); }
@@ -564,7 +585,7 @@ cron.schedule('10 * * * *', async () => {
 
 // Schedule minutes auto-generation (runs every hour)
 // Generates minutes for today's/yesterday's lessons that don't have minutes yet
-console.log('Minutes auto-generation: ENABLED (checks every hour)');
+if (process.env.TUTOR_PORTAL_MAINTENANCE !== 'true')
 cron.schedule('0 * * * *', async () => {
   console.log('[MinutesAutoGen] Running hourly minutes auto-generation...');
   try {
