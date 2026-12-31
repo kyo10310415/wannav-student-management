@@ -57,6 +57,20 @@ test('validates server identities, dates, results, PRO and planned material befo
   }
 });
 
+test('accepts zero as a material number while rejecting missing and invalid numbers',()=>{
+  const pro = {...fixture,lesson_number:'PROプラン',pro_curriculum:'バズコンテンツ量産術',pro_text_number:'0'};
+  validateSubmission({...fixture,lesson_number:'0'});
+  validateSubmission(pro);
+  assert.equal(reference.resolveLessonReference({lesson_number:'0'}).nextLessonKey,'1');
+  assert.equal(reference.resolveLessonReference(pro).lessonKey,'Pro_バズ_0');
+  assert.equal(reference.resolveLessonReference(pro).nextLessonKey,'Pro_バズ_1');
+  for (const num of ['',null,'00','-1','0.5']) {
+    assert.throws(()=>validateSubmission({...fixture,lesson_number:num}));
+    assert.throws(()=>validateSubmission({...pro,pro_text_number:num}));
+  }
+  assert.throws(()=>validateSubmission({...pro,pro_text_number:'13'}));
+});
+
 test('rollback on write error; never leak database messages',async()=>{
   const calls=[];
   const run=work=>transaction(work,async()=>({

@@ -19,10 +19,10 @@ function validateFields(r) {
   check(outcomes.includes(r.lesson_result));
   if (r.mission_submission != null) check(['提出済み','未提出','ミッションなし'].includes(r.mission_submission));
   if (r.lesson_number === 'PROプラン') {
-    check(validText(r.pro_curriculum, 150) && validText(r.pro_text_number,2) && /^(?:[1-9]|1[0-2])$/.test(String(r.pro_text_number)));
+    check(validText(r.pro_curriculum, 150) && validText(r.pro_text_number,2) && /^(?:[0-9]|1[0-2])$/.test(String(r.pro_text_number)));
   } else {
     check(r.pro_curriculum == null && r.pro_text_number == null);
-    check(validText(r.lesson_number, 100) && /^(?:[1-9]|1[0-9]|2[0-8]|Pro_.+_(?:[1-9]|1[0-2])(?:_[B-E])?)$/.test(r.lesson_number));
+    check(validText(r.lesson_number, 100) && /^(?:[0-9]|1[0-9]|2[0-8]|Pro_.+_(?:[0-9]|1[0-2])(?:_[B-E])?)$/.test(r.lesson_number));
   }
   check(resolveLessonReference(r));
 }

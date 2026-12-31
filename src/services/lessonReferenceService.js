@@ -1,7 +1,7 @@
 /**
  * レッスン報告とレッスン内容マスターで共通利用する識別子の解決処理。
  *
- * 通常プラン: "1" ... "28"
+ * 通常プラン: "0" ... "28"
  * PROプラン: "Pro_バズ_1" など
  */
 
@@ -26,11 +26,11 @@ function findProPrefix(text) {
   )?.prefix || null;
 }
 
-function normalizePositiveInteger(value) {
+function normalizeLessonNumber(value) {
   const normalized = cleanText(value);
   if (!/^\d+$/.test(normalized)) return null;
   const number = Number(normalized);
-  return Number.isInteger(number) && number > 0 ? String(number) : null;
+  return Number.isInteger(number) && number >= 0 ? String(number) : null;
 }
 
 /** DBや一括登録で生じた表記揺れを比較可能なキーへ寄せる。 */
@@ -48,7 +48,7 @@ export function normalizeLessonKey(value) {
     .replace(/\(([B-E])\)$/i, '_$1')
     .replace(/\s+/g, '');
 
-  const numeric = normalizePositiveInteger(normalized);
+  const numeric = normalizeLessonNumber(normalized);
   if (numeric) return numeric;
 
   if (/^pro_/i.test(normalized)) {
@@ -59,12 +59,12 @@ export function normalizeLessonKey(value) {
 
 export function buildProLessonKey(curriculum, textNumber) {
   const prefix = findProPrefix(curriculum);
-  const number = normalizePositiveInteger(textNumber);
+  const number = normalizeLessonNumber(textNumber);
   return prefix && number ? `${prefix}_${number}` : null;
 }
 
 function getNextLessonKey(currentKey) {
-  const numeric = normalizePositiveInteger(currentKey);
+  const numeric = normalizeLessonNumber(currentKey);
   if (numeric) return String(Number(numeric) + 1);
 
   const proMatch = String(currentKey || '').match(/^(Pro_.+_)(\d+)$/);
@@ -125,8 +125,8 @@ export function deriveLessonContentKey(row) {
   const prefix = findProPrefix(sourceText) || findProPrefix(storedKey);
   const lessonMatch = cleanText(sourceText).match(/Lesson\s*(\d+)/i);
   const number = lessonMatch?.[1]
-    ? normalizePositiveInteger(lessonMatch[1])
-    : normalizePositiveInteger(storedKey.match(/_(\d+)(?:_[B-E])?$/)?.[1]);
+    ? normalizeLessonNumber(lessonMatch[1])
+    : normalizeLessonNumber(storedKey.match(/_(\d+)(?:_[B-E])?$/)?.[1]);
 
   if (!prefix || !number) return storedKey;
   return `${prefix}_${number}${getProVariant(sourceText, storedKey)}`;
