@@ -10,14 +10,44 @@ const incoming={...old,...link,name:'New',character_name:'C',youtube_channel_id:
   start_month:'2025-02-01',contract_plan:'Pro',status:'Paused',tutors:[{name:'B'}]};
 const fresh={...incoming,student_id:'A2',customer_id:'22222222-2222-2222-2222-222222222222'};
 
-test('non-empty profile changes are independent from the grouped contract decision',()=>{
+test('all non-empty changes sync for existing students while new students still require approval',()=>{
   const {changes}=rosterChanges([old],[incoming,fresh],[link]);
-  assert.deepEqual(changes.map(c=>c.kind),['auto','update','new']);
-  assert.deepEqual(Object.keys(changes[0].diff),['name','character_name','youtube_channel_id','x_account_id','start_month']);
-  assert.deepEqual(Object.keys(changes[1].diff),['contract_plan','status','homeroom_tutor']);
-  assert.equal(changes[2].diff.name.after,'New');
+  assert.deepEqual(changes.map(c=>c.kind),['auto','new']);
+  assert.deepEqual(Object.keys(changes[0].diff),['name','character_name','youtube_channel_id','x_account_id','start_month','contract_plan','status','homeroom_tutor']);
+  assert.equal(changes[1].diff.name.after,'New');
+  assert.equal(changes[1].diff.homeroom_tutor.after,'B');
   for(const field of ['name','student_id','contract_plan','status'])
     assert.ok(!rosterChanges([],[{...fresh,[field]:''}],[]).changes.some(c=>c.kind==='new'));
+});
+
+test('explicit plan and status removals sync, missing fields hold, unrelated clears still need approval',()=>{
+  const row={...old,...link,tutors:[],contract_plan:null,status:' ',start_month:null};
+  const {changes}=rosterChanges([old],[row],[link]);
+  assert.deepEqual(changes.map(c=>c.kind),['auto','update']);
+  assert.deepEqual(changes[0].diff,{contract_plan:{before:'Basic',after:null},status:{before:'Active',after:null},
+    homeroom_tutor:{before:'A',after:null}});
+  assert.deepEqual(Object.keys(changes[1].diff),['start_month']);
+  for (const field of ['contract_plan','status']) {
+    const partial={...row};
+    delete partial[field];
+    assert.deepEqual(rosterChanges([old],[partial],[link]).changes.map(c=>c.kind),['held']);
+  }
+});
+
+test('existing tutor assignments, replacements and explicit removals sync automatically',()=>{
+  for (const [before,tutors,after] of [[null,[{name:'B'}],'B'],['A',[{name:' B '}],'B'],['A',null,null],['A',[],null]]) {
+    const current={...old,homeroom_tutor:before};
+    const row={...old,...link,tutors};
+    const {changes}=rosterChanges([current],[row],[link]);
+    assert.equal(changes.length,1);
+    assert.equal(changes[0].kind,'auto');
+    assert.deepEqual(changes[0].diff,{homeroom_tutor:{before,after}});
+    assert.deepEqual(rosterChanges([{...old,homeroom_tutor:after}],[row],[link]).changes,[]);
+  }
+  for (const tutors of [undefined,[{name:'A'},{name:'B'}],[{name:' '}],[{name:'B',unresolved:true}]]) {
+    const {changes}=rosterChanges([old],[{...old,...link,tutors}],[link]);
+    assert.deepEqual(changes.map(c=>c.kind),['held']);
+  }
 });
 
 test('duplicate, reassigned, missing, uncertain and archived identities stay held',()=>{
@@ -44,19 +74,40 @@ test('database approval, stale decision, deletion, rejection and reappearance',{
   const student=async()=> (await db("SELECT * FROM students WHERE student_id='A1'")).rows[0];
   const pending=async()=> (await db("SELECT * FROM roster_changes WHERE state='pending' ORDER BY student_id")).rows;
   const rows=[incoming,fresh];
+  const legacy={...link,kind:'update',name:'New',notion_page_id:null,diff:{
+    contract_plan:{before:'Basic',after:'Pro'},status:{before:'Active',after:'Paused'},
+    homeroom_tutor:{before:null,after:'B'}}};
+  await db("INSERT INTO roster_changes(student_id,proposal,state,active) VALUES('A1',$1,'pending',true)",[legacy]);
   await sync(rows);
   assert.equal((await student()).name,'New');
+  assert.equal((await student()).homeroom_tutor,'B');
   assert.equal((await student()).suspension_months,2);
-  assert.equal((await student()).contract_plan,'Basic');
-  const [a,b]=await pending();
-  assert.equal(await decide(db,a.id,'approve',1,[{...incoming,status:'Other'}],history),false);
-  assert.equal(await decide(db,a.id,'reject',1,rows,history),true);
+  assert.equal((await student()).contract_plan,'Pro');
+  assert.equal((await student()).status,'Paused');
+  assert.deepEqual((await pending()).map(p=>p.student_id),['A2']);
+  const [b]=await pending();
+  const log=await db("SELECT state,proposal FROM roster_changes WHERE student_id='A1' ORDER BY id");
+  assert.deepEqual(log.rows.map(r=>r.state),['superseded','automatic']);
+  for (const [key,diff] of Object.entries(legacy.diff)) assert.deepEqual(log.rows[1].proposal.diff[key],diff);
+  assert.equal(await decide(db,b.id,'approve',1,[incoming,{...fresh,status:'Other'}],history),false);
   assert.equal(await decide(db,b.id,'approve',1,rows,history),true);
   assert.equal(await decide(db,b.id,'approve',1,rows,history),false);
   assert.equal((await db('SELECT * FROM roster_student_links')).rows.length,2);
-  await sync([{...incoming,contract_plan:'Basic',status:'Active',tutors:[]},fresh]);
-  await sync([{...incoming,name:'Another'},fresh]);
+  const removals=[{...incoming,contract_plan:null,status:null,tutors:null,x_account_id:''},fresh];
+  await sync(removals);
+  assert.equal((await student()).homeroom_tutor,null);
+  assert.equal((await student()).contract_plan,null);
+  assert.equal((await student()).status,null);
+  assert.equal((await student()).x_account_id,'X');
+  const [a]=await pending();
+  assert.deepEqual(Object.keys(a.proposal.diff),['x_account_id']);
+  assert.equal(await decide(db,a.id,'reject',1,removals,history),true);
+  // Rejections from the old flow may include fields that are now automatic.
+  await db("UPDATE roster_changes SET proposal=$1 WHERE id=$2",[{...legacy,diff:{...legacy.diff,...a.proposal.diff}},a.id]);
+  await sync(rows);
+  await sync([{...incoming,name:'Another',x_account_id:''},fresh]);
   assert.equal((await pending()).length,0);
+  assert.equal((await student()).homeroom_tutor,'B');
   const cleared=[{...incoming,start_month:null,x_account_id:''},fresh];
   await sync(cleared);
   assert.equal((await student()).x_account_id,'X');

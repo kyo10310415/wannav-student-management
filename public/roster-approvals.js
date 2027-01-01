@@ -17,7 +17,7 @@ async function renderRosterApprovals() {
       <p class="text-gray-500 text-sm mt-2" data-checked></p></div>
       <button class="rounded-lg border border-gray-300 px-4 py-2 font-semibold hover:bg-gray-50" data-sync>顧客管理と再照合</button>
     </div>
-    <p class="mt-4 text-sm text-gray-700">新規登録、契約プラン、ステータス、担当Tutor、空欄への変更は承認後に反映します。氏名・キャラクター名・YouTube・X・開始月は再照合時に自動反映します。</p>
+    <p class="mt-4 text-sm text-gray-700">既存の生徒の担当Tutor・契約プラン・ステータスは、空欄への変更も含めて照合時に自動反映します。氏名・キャラクター名・YouTube・X・開始月も空欄以外は自動反映します。新規登録とキャラクター名・YouTube・X・開始月の削除には承認が必要です。氏名が空欄の場合は保留します。</p>
     <div class="flex flex-wrap justify-between items-center gap-3 border-b mt-5 pb-2">
       <div data-tabs class="flex gap-2 flex-wrap"></div>
       <input type="search" class="border rounded-lg px-3 py-2 w-full sm:w-64" placeholder="氏名・学籍番号で検索" aria-label="氏名・学籍番号で検索">

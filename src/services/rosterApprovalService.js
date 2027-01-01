@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { getClient } from '../db/connection.js';
-import { rosterChanges, rosterFields } from './rosterChanges.js';
+import { rosterChanges, rosterFields, syncIncludingClears } from './rosterChanges.js';
 import { fetchInternalCustomers } from './internalRoster.js';
 import { calculateContinuedMonths } from './externalDbService.js';
 import { reviewedSuspensions } from './rosterCutover.js';
@@ -81,9 +81,14 @@ export async function reconcile(db, plan, history, expected) {
   const rejected = await db("SELECT proposal FROM public.roster_changes WHERE state='rejected'");
   for (const {proposal} of rejected.rows) {
     const next = remaining.get(proposal.student_id);
-    if (next && next.kind===proposal.kind && next.customer_id===proposal.customer_id &&
-        next.notion_page_id===proposal.notion_page_id && isDeepStrictEqual(next.diff,proposal.diff))
-      remaining.delete(proposal.student_id);
+    if (!next || next.kind!==proposal.kind || next.customer_id!==proposal.customer_id ||
+        next.notion_page_id!==proposal.notion_page_id) continue;
+    // Older decisions may group now-automatic changes with fields still requiring approval.
+    const rejectedDiff = {...proposal.diff};
+    if (proposal.kind==='update') {
+      for (const field of syncIncludingClears) delete rejectedDiff[field];
+    }
+    if (isDeepStrictEqual(next.diff,rejectedDiff)) remaining.delete(proposal.student_id);
   }
   for (const entry of open) {
     const id=entry.proposal.student_id;

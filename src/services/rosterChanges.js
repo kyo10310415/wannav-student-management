@@ -1,8 +1,8 @@
 import { normalizeStudentTextTypeStudentId as normalize } from './studentTextTypeService.js';
 
+export const syncIncludingClears = ['contract_plan','status','homeroom_tutor'];
 export const rosterFields = ['name','character_name','youtube_channel_id','x_account_id','start_month',
-  'contract_plan','status','homeroom_tutor'];
-const automatic = new Set(rosterFields.slice(0,5));
+  ...syncIncludingClears];
 const clean = value => value?.trim() || null;
 const page = row => row?.notion_page_id?.replaceAll('-','').toLowerCase() || null;
 
@@ -54,8 +54,12 @@ export function rosterChanges(current, customers, links, archived = new Set()) {
         (link?.review_reason && link.review_reason!=='unregistered')) {
       hold('本人識別IDを確認できません。顧客管理と名簿を照合してください'); continue;
     }
-    const tutors = row.tutors || [];
-    if (tutors.length>1 || tutors.some(t=>t?.unresolved || !clean(t?.name))) {
+    // The customer API returns null for empty fields. Missing fields are not removals.
+    if (row.contract_plan===undefined || row.status===undefined) {
+      hold('契約プランまたはステータスを取得できません'); continue;
+    }
+    const tutors = row.tutors === null ? [] : row.tutors;
+    if (!Array.isArray(tutors) || tutors.length>1 || tutors.some(t=>t?.unresolved || !clean(t?.name))) {
       hold('担当Tutorを一意に特定できません'); continue;
     }
     const next = {...row,homeroom_tutor:tutors[0]?.name || null};
@@ -68,7 +72,7 @@ export function rosterChanges(current, customers, links, archived = new Set()) {
     for (const field of rosterFields) {
       const before = clean(old?.[field]), after = clean(next[field]);
       if (before===after) continue;
-      const dest = old && automatic.has(field) && after ? auto : review;
+      const dest = old && (after || syncIncludingClears.includes(field)) ? auto : review;
       dest[field] = {before,after};
     }
     const identity = {student_id:id,customer_id:cid,notion_page_id:row.notion_page_id || null,name:clean(next.name)};
