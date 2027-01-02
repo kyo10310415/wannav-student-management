@@ -1,4 +1,5 @@
 import { studentProfileLinks } from '../services/studentProfileLinks.js';
+import { withPaymentStatuses } from '../services/paymentStatuses.js';
 import { Hono } from 'hono';
 import { readFile } from 'node:fs/promises';
 import { readStudentHolds } from '../services/rosterHolds.js';
@@ -10,6 +11,11 @@ import { fetchLessonStartDates, calculateContinuedMonths } from '../services/ext
 import { calculateStudentLessonStats, STUDENT_LESSON_PROGRESS_JOIN } from '../services/lessonReportService.js';
 
 const app = new Hono();
+
+async function studentDetails(rows) {
+  const profiles = await studentProfileLinks(rows, query);
+  return process.env.ROSTER_DIRECT_SYNC === 'true' ? withPaymentStatuses(profiles,query) : profiles;
+}
 
 /**
  * Calculate PRO plan continued months
@@ -71,7 +77,7 @@ app.get('/', async (c) => {
     
     return c.json({
       success: true,
-      data: await studentProfileLinks(studentsWithStats, query),
+      data: await studentDetails(studentsWithStats),
       count: studentsWithStats.length
     });
   } catch (error) {
@@ -386,7 +392,7 @@ app.get('/tutor/:tutorName', async (c) => {
     
     return c.json({
       success: true,
-      data: await studentProfileLinks(result.rows, query),
+      data: await studentDetails(result.rows),
       count: result.rows.length
     });
   } catch (error) {
@@ -455,7 +461,7 @@ app.get('/:id', async (c) => {
     
     return c.json({
       success: true,
-      data: (await studentProfileLinks(result.rows, query))[0]
+      data: (await studentDetails(result.rows))[0]
     });
   } catch (error) {
     console.error('Error fetching student:');

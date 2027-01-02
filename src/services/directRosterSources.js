@@ -1,6 +1,6 @@
 import { buildStudentTextTypeMap, normalizeStudentTextTypeStudentId as normalize } from './studentTextTypeService.js';
 
-const paymentBook = '1iqrAhNjW8jTvobkur5N_9r9uUWFHCKqrhxM72X5z-iM';
+const studentBook = '1iqrAhNjW8jTvobkur5N_9r9uUWFHCKqrhxM72X5z-iM';
 const resultBook = '1t571fqZJtUjNL7_gH6G2dSNBCmS98LTnDrWEtt7J92k';
 const extensionBook = '1m7P2nsX-M9BGP2RHIj3CjAZiDPs2K9gu1Y_md7xiazQ';
 const scoreFields = ['absence','late','mission','payment','active_listening','understanding','overall'];
@@ -21,20 +21,15 @@ export async function directExtensions(sheets) {
   return map;
 }
 
-function column(n) {
-  return n ? column(Math.floor((n - 1) / 26)) + String.fromCharCode(65 + (n - 1) % 26) : '';
-}
-
 export async function readDirectFields(sheets, now = new Date()) {
   const jst = new Date(now.getTime() + 9 * 3600000);
   const month = offset => new Date(Date.UTC(jst.getUTCFullYear(), jst.getUTCMonth() + offset, 1)).toISOString().slice(0,7);
-  const payment = "'RAW_支払い状況'!";
   const raw = "'❶RAW_生徒様情報'!";
-  const [ids, chats, campaigns, [headers]] = await ranges(sheets, paymentBook,
-    [raw+'B2:B',raw+'M2:M',raw+'AP2:AP',payment+'13:13']);
-  if (!ids.length || !chats.length || !headers?.length) throw Error('Missing student source');
+  const [ids, chats, campaigns] = await ranges(sheets, studentBook,
+    [raw+'B2:B',raw+'M2:M',raw+'AP2:AP']);
+  if (!ids.length || !chats.length) throw Error('Missing student source');
   const book = process.env.STUDENT_INFO_SPREADSHEET_ID;
-  const [typeIds, markers] = book && book !== paymentBook
+  const [typeIds, markers] = book && book !== studentBook
     ? await ranges(sheets, book, [raw+'B2:B',raw+'AP2:AP']) : [ids, campaigns];
   const types = buildStudentTextTypeMap(typeIds, markers);
   const fields = new Map();
@@ -47,22 +42,6 @@ export async function readDirectFields(sheets, now = new Date()) {
     const type = markers.length && types.get(normalize(id));
     merge(id, { ...(url && {discord_url: url}), ...(type && {text_type: type}) });
   });
-
-  const labels = headers.map(value => String(value).trim().replace(/^(\d{4})[/-]0?(\d{1,2})$/, '$1/$2'));
-  const months = [-1,0].map(offset => month(offset).replace(/-0?/,'/'));
-  const cols = months.map(label => {
-    const i = labels.indexOf(label);
-    if (i < 0 || labels.lastIndexOf(label) !== i) throw Error('Missing or duplicate payment month');
-    return column(i+1);
-  });
-  const [keys, last, current] = await ranges(sheets, paymentBook,
-    [payment+'C14:C', ...cols.map(c => payment+c+'14:'+c)]);
-  if (!keys.length || !last.length || !current.length) throw Error('Empty payments');
-  const status = cell => String(cell?.[0] ?? '').trim() || '未払い';
-  keys.forEach(([id], i) => merge(id, {
-    payment_status_last_month: status(last[i]), payment_status_current_month: status(current[i]),
-    payment_year_month_last: months[0], payment_year_month_current: months[1]
-  }));
 
   // The previous month's evaluation tab can be published after the month changes.
   let scoresAvailable = false;

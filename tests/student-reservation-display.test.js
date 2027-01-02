@@ -15,6 +15,25 @@ function fixture() {
   for (const name of ['studentDisplayText','studentDisplayAttribute','studentDisplayLink','formatYouTubeUrl','formatXUrl','getLessonProgressDisplay','getLessonReportButton','renderStudentRows','renderTodayExtensionTargets','renderTodayStudentRows','renderStudentTable']) vm.runInContext(extract(name), context);
   return { context, student, lesson, date, roots };
 }
+test('reservation payment uses exact lesson month and never falls back to stale paid data',()=>{
+  const {context,student}=fixture();
+  context.currentMonth=new Date(2027,0,1);
+  student.payment_year_month_last='2026/11';
+  student.payment_status_last_month='支払い完了';
+  assert.match(context.renderStudentRows(),/>未取得</);
+  student.payment_year_month_current='2026/12';
+  student.payment_status_current_month='支払い完了';
+  assert.match(context.renderStudentRows(),/>支払い完了</);
+  student.payment_by_lesson_month={'2027-01':{status:'未払い（連絡なし）',refreshed_at:new Date().toISOString()}};
+  assert.match(context.renderStudentRows(),/text-red-600 font-bold">未払い（連絡なし）</);
+  student.payment_by_lesson_month['2027-01'].status='未確認';
+  assert.match(context.renderStudentRows(),/>未確認</);
+  student.payment_by_lesson_month['2027-01'].refreshed_at=new Date(Date.now()-31*60000).toISOString();
+  assert.match(context.renderStudentRows(),/>未取得</);
+  context.currentMonth=new Date(2027,1,1);
+  assert.match(context.renderStudentRows(),/>未取得</);
+});
+
 test('real reservation and daily renderers escape stored text, title and identifier attributes', () => {
   const f = fixture();
   for (const html of [f.context.renderStudentRows(), f.context.renderTodayStudentRows([f.student], f.date)]) {

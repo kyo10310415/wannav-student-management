@@ -61,7 +61,7 @@ WannaVのカレンダー用は ROSTER_CALENDAR、担当一覧用は ROSTER_ASSIG
 ## 3. 切替の順序
 
 1. 二重起動を避けるため同期と通知を止める。差分が出ていれば最新データでコピーを作り直す。未送信・送信済みの境界時刻と対象日を記録する。
-2. 移行先で ROSTER_DIRECT_SYNC=true、EXTENSION_REVIEW_SOURCE=internal、BOOKING_HANDOVER_BY_MONTH=true を設定する。BOOKING_NOTIFICATION_HOLDS と REVIEWED_LESSONS_FILE を確認する。学生名簿・Tutor名簿の旧キャッシュを廃止しても、進捗・支払い・評価・延長・休会のシートは維持する。
+2. 移行先で ROSTER_DIRECT_SYNC=true、EXTENSION_REVIEW_SOURCE=internal、BOOKING_HANDOVER_BY_MONTH=true を設定する。BOOKING_NOTIFICATION_HOLDS と REVIEWED_LESSONS_FILE を確認する。進捗・生徒情報・評価・延長・休会のシートは維持する。支払いは先に支払い管理を更新し、共通DBの payment_management.central_payment_status に前月・当月・翌月のレッスン月があり、30分以内に更新されていることを確認する。RAW_支払い状況タブは参照しない。
 3. 名簿同期を2回実施する。未承認の差異、再同期の変更、復活した別番号、保留中の通知先があれば中断する。通常・PROのリンクを実際の宛先に送らず照合する。
 4. カレンダーGASは gas-calendar-sync-FINAL.js の syncLessonsIncrementalFixed、補助データ側は docs/gas-cache-full-modified.gs の syncAllData を使う。既存トリガーを複製しない。検証用シートで先に実行し、カレンダー・担当一覧、同期メタ情報、定期予約の日時、取消、重複を照合する。所属生面談・所属生MTGは集計に残し、前日通知には含めない。
 5. 本番の表示と通知は別々に切り替える。表示の確認後に通知先・先生・人数・履歴を再点検し、次の予定分から通知を有効にする。過去分を自動で再送しない。

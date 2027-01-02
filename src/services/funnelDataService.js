@@ -1,6 +1,7 @@
 import { query } from '../db/connection.js';
 import { fetchSatisfactionFromCache } from './cacheService.js';
 import { buildFunnelData } from './funnelService.js';
+import { withPaymentStatuses } from './paymentStatuses.js';
 
 function validateTargetMonth(year, month) {
   const numericYear = Number(year);
@@ -186,7 +187,8 @@ export async function fetchFunnelDataForMonth(year, month) {
     ]);
 
     const data = buildFunnelData({
-      students: studentsResult.rows,
+      students: process.env.ROSTER_DIRECT_SYNC === 'true'
+        ? await withPaymentStatuses(studentsResult.rows,query,target) : studentsResult.rows,
       tutors: tutorsResult.rows,
       reservationRows: reservationsResult.rows,
       completedRows: completedResult.rows,

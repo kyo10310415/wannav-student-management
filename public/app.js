@@ -1906,6 +1906,9 @@ function renderStudentRows() {
     `;
   }
   
+  const year = currentMonth.getFullYear(), month = currentMonth.getMonth() + 1;
+  const lessonMonth = year + '-' + String(month).padStart(2,'0');
+  const settlement = (month === 1 ? year-1 : year) + '/' + (month === 1 ? 12 : month-1);
   return filteredStudents.map(student => {
     const lessonCount = lessonStats[student.student_id] || 0;
     const colorClass = getLessonCountColor(lessonCount);
@@ -1923,33 +1926,17 @@ function renderStudentRows() {
     const youtubeUrl = studentDisplayLink(formatYouTubeUrl(student.youtube_channel_id));
     const xUrl = studentDisplayLink(formatXUrl(student.x_account_id));
     
-    // Payment status with color coding
-    // Show payment status for the month BEFORE the displayed month
-    const viewYear = currentMonth.getFullYear();
-    const viewMonth = currentMonth.getMonth() + 1; // JS months are 0-indexed
-    
-    // Get current real date
-    const now = new Date();
-    const realYear = now.getFullYear();
-    const realMonth = now.getMonth() + 1;
-    
-    // Parse stored year month info
-    let lastYearMonth = student.payment_year_month_last || '';
-    let currentYearMonth = student.payment_year_month_current || '';
-    
-    let paymentStatus = '未払い';
-    
-    // If viewing current month, show last month's payment
-    if (viewYear === realYear && viewMonth === realMonth) {
-      paymentStatus = student.payment_status_last_month || '未払い';
-    }
-    // If viewing next month, show current month's payment
-    else if (viewYear === realYear && viewMonth === realMonth + 1) {
-      paymentStatus = student.payment_status_current_month || '未払い';
-    }
-    // For other months, default to last month
-    else {
-      paymentStatus = student.payment_status_last_month || '未払い';
+    let paymentStatus = '未取得';
+    if (student.payment_by_lesson_month) {
+      const payment = student.payment_by_lesson_month[lessonMonth];
+      if (payment && Date.now() - Date.parse(payment.refreshed_at) <= 30*60000) {
+        paymentStatus = payment.status || '未取得';
+      }
+    } else {
+      // Legacy API labels the two fields with the settlement month.
+      const slot = ['last','current'].find(key =>
+        String(student['payment_year_month_'+key] || '').replace(/[-/]0?/,'/') === settlement);
+      if (slot) paymentStatus = student['payment_status_'+slot+'_month'] || '未取得';
     }
     
     // Determine payment status color
@@ -1958,8 +1945,10 @@ function renderStudentRows() {
       paymentColorClass = 'text-green-600';
     } else if (paymentStatus === '未払い（連絡なし）' || paymentStatus === '未払い') {
       paymentColorClass = 'text-red-600 font-bold';
-    } else if (paymentStatus === '未払い（遅れ）') {
+    } else if (paymentStatus.startsWith('未払い')) {
       paymentColorClass = 'text-red-600';
+    } else if (['一部入金','支払い待ち','未確認','未取得','支払いキャンセル'].includes(paymentStatus)) {
+      paymentColorClass = 'text-amber-700';
     } else {
       paymentColorClass = 'text-gray-900'; // Default color (same as student name)
     }

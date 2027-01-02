@@ -1,4 +1,5 @@
 import { studentProfileLinks } from '../src/services/studentProfileLinks.js';
+import { withPaymentStatuses } from '../src/services/paymentStatuses.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -12,10 +13,10 @@ const failure = () => Object.assign(new Error(marker), { response: { data: marke
 let sequence = 0;
 const student = { student_id: marker, name: marker, notion_page_id: marker, status: marker, pro_plan_start_date: '2026-10-01',
   lesson_start_date: '2026-01-01', lesson_progress: 2, absence_count: 4 };
-async function fixture({ query = async () => ({ rows: [student] }), students = [student], configured = true, fail = [] } = {}) {
+async function fixture({ query = async () => ({ rows: [student] }), students = [student], configured = true, fail = [], direct = false } = {}) {
   const logs = [], queries = [], calls = [], dates = [];
   const wrap = (name, result) => async (...args) => { calls.push({ name, args }); if (fail.includes(name)) throw failure(); return result; };
-  const deps = { studentProfileLinks, Hono, process: { env: configured ? { GOOGLE_CACHE_SHEET_ID: marker } : {} },
+  const deps = { studentProfileLinks, withPaymentStatuses, Hono, process: { env: configured ? { GOOGLE_CACHE_SHEET_ID: marker, ROSTER_DIRECT_SYNC:String(direct) } : {} },
     console: Object.fromEntries(['log', 'warn', 'error'].map(level => [level, (...args) => logs.push(inspect(args))])),
     query: async (sql, params) => { queries.push({ sql, params }); return query(sql, params); },
     fetchStudents: wrap('notion', []), fetchStudentsFromCache: wrap('students', students), fetchProgressFromCache: wrap('progress', { [marker]: 7 }),
@@ -38,6 +39,24 @@ async function fixture({ query = async () => ({ rows: [student] }), students = [
 }
 const safe = f => assert.equal(f.logs.join('\n').includes(marker), false);
 const patch = body => ({ method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+test('list, tutor and detail share payment status without returning other students or old sheet values',async()=>{
+  const f=await fixture({direct:true,query:async(sql,params)=>{
+    if (sql.includes('central_payment_status')) return {rows:[{lesson_month:params[0][1],
+      statuses:{[marker]:'未払い（遅れ）',OTHER:'支払い完了'},refreshed_at:new Date()}]};
+    return {rows:[{...student,payment_status_last_month:'支払い完了'}]};
+  }});
+  for (const path of ['/','/tutor/fixture','/'+marker]) {
+    const response=await f.app.request(path);
+    assert.equal(response.status,200);
+    const {data}=await response.json();
+    const row=Array.isArray(data)?data[0]:data;
+    assert.equal(row.payment_status_last_month,'未払い（遅れ）');
+    assert.deepEqual(Object.values(row.payment_by_lesson_month).map(p=>p.status),['未払い（遅れ）']);
+    assert.ok(!JSON.stringify(row).includes('支払い完了'));
+  }
+  safe(f);
+});
 
 test('read and PRO API failures expose only a fixed error', async () => {
   const f = await fixture({ query: async () => { throw failure(); }, fail: ['allUsage', 'usage', 'history'] });

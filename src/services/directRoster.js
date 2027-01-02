@@ -11,8 +11,7 @@ import { calculateContinuedMonths } from './externalDbService.js';
 import { calculateStudentLessonStats } from './lessonReportService.js';
 import { normalizeStudentTextTypeStudentId as normalize } from './studentTextTypeService.js';
 
-const fields = ['discord_url','text_type','payment_status_last_month','payment_status_current_month',
-  'payment_year_month_last','payment_year_month_current','result_absence','result_late','result_mission',
+const fields = ['discord_url','text_type','result_absence','result_late','result_mission',
   'result_payment','result_active_listening','result_understanding','result_overall','lesson_progress',
   'absence_count','continued_months','suspension_months'];
 

@@ -24,24 +24,21 @@ test('existing holds, new conflicts, identity changes and unregistered students 
 
 function sheets(responses) {
   return { spreadsheets:{ values:{ batchGet: async ({ranges})=>{
-    assert.ok(!ranges.some(r=>/生徒データ!|Tutorデータ!/.test(r)));
+    assert.ok(!ranges.some(r=>/生徒データ!|Tutorデータ!|RAW_支払い状況/.test(r)));
     return {data:{valueRanges:responses.shift().map(values=>({values}))}};
   }}}};
 }
 
-test('JST year rollover, payment columns, scores, progress and normalized extension results',async()=>{
+test('direct sheets supply scores, progress and extension results without payment columns',async()=>{
   const input = sheets([
-    [[[' A ']], [['chat']], [['キャラ選択']], [['2026/12','2027/01']]],
-    [[['A']],[['済']], [['']]],
+    [[[' A ']], [['chat']], [['キャラ選択']]],
     [[['A','','1','2','3','4','5','6','7']]],
     [[['test－01'],[' TEST-01 ']], [['old'],['延長']]]
   ]);
   const data = await readDirectFields(input,new Date('2026-12-31T15:01:00Z'));
   const row = mergeFields({student_id:'A',status:'old',continued_months:7},
     {...data,progress:{A:'8'},suspensions:null},{lesson_progress:'9',absence_count:0});
-  assert.equal(row.payment_year_month_current,'2027/1');
-  assert.equal(row.payment_status_current_month,'未払い');
-  assert.equal(row.payment_status_last_month,'済');
+  assert.ok(!Object.keys(row).some(key=>key.startsWith('payment_')));
   assert.equal(row.result_overall,'7');
   assert.equal(row.text_type,'新');
   assert.equal(row.discord_url,'chat');
@@ -59,9 +56,9 @@ test('continued months use the database calendar day when DATE is decoded as a D
   assert.equal(result.continued_months, mergeFields({student_id:'A', lesson_start_date:'2020-01-01'}, input).continued_months);
 });
 
-test('invalid month or concurrent writer fails closed and direct sync defaults off',async()=>{
+test('missing student source or concurrent writer fails closed and direct sync defaults off',async()=>{
   await assert.rejects(syncDirectRoster({}),/disabled/);
-  await assert.rejects(readDirectFields(sheets([[[['A']],[['chat']],[],[['wrong']]]])),/month/);
+  await assert.rejects(readDirectFields(sheets([[[['A']],[],[]]])),/Missing student source/);
   const calls=[];
   const busy = async sql=>{calls.push(sql);return {rows:[{acquired:false}]}};
   assert.deepEqual(await applyDirectRoster(busy), { skipped: 'already-running' });
